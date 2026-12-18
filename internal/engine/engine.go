@@ -44,6 +44,9 @@ type Options struct {
 type Engine struct {
 	o      Options
 	ingest sync.Mutex // one batch at a time reaches the store and the clusterer
+	// pending are stored articles the clusterer failed on: they go with the
+	// next batch, since the store will not give them as new again.
+	pending []model.Article
 
 	mu     sync.Mutex
 	status map[string]*SourceStatus
@@ -192,18 +195,33 @@ func (e *Engine) fetch(ctx context.Context, s model.Source) bool {
 	return err == nil
 }
 
+// maxPending caps the articles kept for the clusterer while it fails.
+const maxPending = 5000
+
 func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article) (fresh []model.Article, changed, risen []model.Event, err error) {
-	if len(arts) == 0 {
-		return nil, nil, nil, nil
-	}
 	e.ingest.Lock()
 	defer e.ingest.Unlock()
-	fresh, err = e.o.Store.AddArticles(ctx, arts)
-	if err != nil || len(fresh) == 0 {
+	if len(arts) > 0 {
+		fresh, err = e.o.Store.AddArticles(ctx, arts)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	batch := append(e.pending, fresh...)
+	if len(batch) == 0 {
+		return fresh, nil, nil, nil
+	}
+	changed, risen, err = e.o.Clusterer.Add(ctx, batch)
+	if err != nil {
+		if len(batch) > maxPending {
+			e.o.Logf("cluster: dropping %d articles left unclustered", len(batch)-maxPending)
+			batch = batch[len(batch)-maxPending:]
+		}
+		e.pending = batch
 		return fresh, nil, nil, err
 	}
-	changed, risen, err = e.o.Clusterer.Add(ctx, fresh)
-	return fresh, changed, risen, err
+	e.pending = nil
+	return fresh, changed, risen, nil
 }
 
 func (e *Engine) pruneLoop(ctx context.Context) {

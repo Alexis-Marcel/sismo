@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -199,7 +200,11 @@ func (s *Server) event(ctx context.Context, id int64) (model.Event, []model.Arti
 	if id <= 0 {
 		return model.Event{}, nil, errors.New("give the id of an event, from world_events or world_search")
 	}
-	return s.st.Event(ctx, id)
+	e, arts, err := s.st.Event(ctx, id)
+	if err != nil {
+		return e, nil, fmt.Errorf("no event %d (it may have been pruned): %w", id, err)
+	}
+	return e, arts, nil
 }
 
 func nonNilGroups[T any](g []countryGroup[T]) []countryGroup[T] {

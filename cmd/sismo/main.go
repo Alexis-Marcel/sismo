@@ -109,7 +109,10 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 		return nil
 	}
 
-	go eng.Run(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	ran := make(chan struct{})
+	go func() { eng.Run(ctx); close(ran) }()
+	defer func() { cancel(); <-ran }() // the engine stops before the store closes
 	switch transport {
 	case "stdio":
 		if err := srv.MCP().Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
@@ -243,13 +246,14 @@ func serveHTTP(ctx context.Context, addr, token string, server *mcp.Server) erro
 	return nil
 }
 
-// handler serves MCP on /mcp, with sessions so that subscribers hear the
-// rising stories, and GET /healthz without the token.
+// handler serves MCP on /mcp, stateless as eriphe's servers are (clients of
+// the current protocol hear world://rising over subscriptions/listen), and
+// GET /healthz without the token.
 func handler(token string, server *mcp.Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", auth(token, mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true},
+		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},
 	)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	return mux
