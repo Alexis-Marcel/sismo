@@ -1,7 +1,6 @@
 package web
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -45,16 +44,10 @@ type storyJSON struct {
 }
 
 func storyOf(l story.Line, es []story.Entry, now time.Time) storyJSON {
-	o := storyJSON{ID: l.ID, Title: l.Title, Topic: l.Topic, Day: story.DayOf(l, now), Trend: story.Trend(l, es, now),
+	return storyJSON{ID: l.ID, Title: l.Title, Topic: l.Topic, Day: story.DayOf(l, now), Trend: story.Trend(l, es, now),
 		FirstSeen: l.FirstSeen, LastSeen: l.LastSeen, Events: l.Events, Sources: l.Sources,
-		Last24h: int(math.Round(story.Window(es, now, 0, story.Day))), Daily: story.Daily(es, now, storyDays)}
-	var latest time.Time
-	for _, e := range es {
-		if !e.FirstSeen.Before(latest) {
-			latest, o.LatestEvent = e.FirstSeen, e.EventID
-		}
-	}
-	return o
+		Last24h: int(math.Round(story.Window(es, now, 0, story.Day))), Daily: story.Daily(es, now, storyDays),
+		LatestEvent: story.Latest(es)}
 }
 
 // stories serves the storylines of the last 7 days told by at least two
@@ -73,18 +66,9 @@ func (o Options) stories(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		by := map[int64][]story.Entry{}
-		for _, e := range entries {
-			by[e.StoryID] = append(by[e.StoryID], e)
-		}
+		by := story.ByStory(entries)
 		lines = slices.DeleteFunc(lines, func(l story.Line) bool { return l.Events < 2 })
-		act := make(map[int64]float64, len(lines))
-		for _, l := range lines {
-			act[l.ID] = story.Activity(by[l.ID], now)
-		}
-		slices.SortFunc(lines, func(a, b story.Line) int {
-			return cmp.Or(cmp.Compare(act[b.ID], act[a.ID]), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
-		})
+		story.Rank(lines, by, now)
 		for _, l := range lines[:min(len(lines), storyLimit)] {
 			out = append(out, storyOf(l, by[l.ID], now))
 		}
@@ -132,36 +116,17 @@ func (o Options) story(w http.ResponseWriter, r *http.Request) {
 	send(w, map[string]any{"story": storyOf(l, es, o.Now()), "timeline": timeline(es, storyPerDay)})
 }
 
-// timeline groups the entries by UTC day, the newest day first, each day's
-// biggest events first, at most perDay of them.
+// timeline is the storyline's days, the newest first, at most perDay events each.
 func timeline(es []story.Entry, perDay int) []storyDay {
-	days := map[string]*storyDay{}
-	var order []string
-	es = slices.Clone(es)
-	slices.SortFunc(es, func(a, b story.Entry) int {
-		return cmp.Or(cmp.Compare(b.Sources, a.Sources), a.FirstSeen.Compare(b.FirstSeen))
-	})
-	for _, e := range es {
-		k := e.FirstSeen.UTC().Format(time.DateOnly)
-		d := days[k]
-		if d == nil {
-			d = &storyDay{Day: k, Events: []storyEvent{}}
-			days[k] = d
-			order = append(order, k)
+	days := story.Days(es, perDay)
+	out := make([]storyDay, 0, len(days))
+	for _, d := range days {
+		o := storyDay{Day: d.Day, Sources: d.Sources, More: d.More, Events: []storyEvent{}}
+		for _, e := range d.Entries {
+			o.Events = append(o.Events, storyEvent{ID: e.EventID, Title: e.Title, Sources: e.Sources,
+				Places: nonNil(e.Places[:min(3, len(e.Places))]), Countries: len(e.Countries), FirstSeen: e.FirstSeen})
 		}
-		d.Sources += e.Sources
-		if len(d.Events) == perDay {
-			d.More++
-			continue
-		}
-		d.Events = append(d.Events, storyEvent{ID: e.EventID, Title: e.Title, Sources: e.Sources,
-			Places: nonNil(e.Places[:min(3, len(e.Places))]), Countries: len(e.Countries), FirstSeen: e.FirstSeen})
-	}
-	slices.Sort(order)
-	slices.Reverse(order)
-	out := make([]storyDay, 0, len(order))
-	for _, k := range order {
-		out = append(out, *days[k])
+		out = append(out, o)
 	}
 	return out
 }
