@@ -374,3 +374,25 @@ func TestWireHeadlineAcrossCountriesCounts(t *testing.T) {
 		t.Fatal("the wire story did not rise")
 	}
 }
+
+// A newcomer close to an event's seed and centroid but to none of its other
+// members does not join: two members must vouch for it.
+func TestTwoMembersVouch(t *testing.T) {
+	r := newRig(t)
+	a := r.art("a", []float32{1, 0, 0}, "one.example.org", "FR", "fr", t0)
+	b := r.art("b", []float32{0.8, 0.6, 0}, "two.example.org", "GB", "en", t0)
+	d := r.art("d", []float32{0.9, 0, 0.4359}, "three.example.org", "DE", "de", t0)
+	e := r.art("e", []float32{0.95, 0.2, 0.24}, "four.example.org", "IT", "it", t0)
+	r.add(t, a, b)
+	r.add(t, d)
+	r.add(t, e)
+	if r.eventOf(t, "b") != r.eventOf(t, "a") {
+		t.Fatal("a and b should share an event")
+	}
+	if r.eventOf(t, "d") == r.eventOf(t, "a") {
+		t.Fatal("d joined with only the seed agreeing")
+	}
+	if r.eventOf(t, "e") != r.eventOf(t, "a") {
+		t.Fatal("e agrees with a and b and should join")
+	}
+}

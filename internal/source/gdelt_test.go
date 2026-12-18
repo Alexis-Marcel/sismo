@@ -220,3 +220,27 @@ func TestGDELTSkipsLostSlot(t *testing.T) {
 		t.Errorf("lost slot not skipped: %d articles, %v", len(arts), s.hits)
 	}
 }
+
+func TestJunkTitle(t *testing.T) {
+	for _, c := range []struct {
+		title, dom string
+		junk       bool
+	}{
+		{"Χαμός - ΤΑ ΝΕΑ", "tanea.gr", true},
+		{"Respublika - Naujienų ir žinių portalas", "respublika.lt", true},
+		{"Ελλάδα", "example.org", true},
+		{"Example", "example.org", true},
+		{"热点", "example.org", true},
+		{"Ukraine strikes Crimean Bridge again, Russian authorities say", "example.org", false},
+		{"Darko Lazić o Bariču", "example.org", false},
+		{"Ukraine - Russia talks resume in Geneva", "example.org", false},
+		{"会宁震区板房加速搭建 物资运输优先保障", "example.org", false},
+		{"Brexit: what changes on January 1", "example.org", false},
+		{"Example | Fim de semana tem shows, teatro e novos filmes", "example.org", false},
+		{"精选 | 夜盘盘前要闻汇总 12月18日 周五", "example.org", false},
+	} {
+		if got := junkTitle(c.title, c.dom); got != c.junk {
+			t.Errorf("junkTitle(%q, %q) = %v, want %v", c.title, c.dom, got, c.junk)
+		}
+	}
+}
