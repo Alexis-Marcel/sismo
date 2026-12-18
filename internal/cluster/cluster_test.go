@@ -280,3 +280,20 @@ func TestNoDrift(t *testing.T) {
 		t.Fatal("c drifted into a's event")
 	}
 }
+
+// Within one language the bar is higher: two loosely alike headlines of one
+// language stay apart, while the same pair across languages joins.
+func TestSameLanguageBar(t *testing.T) {
+	r := newRig(t)
+	a := r.art("a", []float32{1, 0}, "one.example.org", "GR", "el", t0)
+	b := r.art("b", []float32{0.85, 0.5268}, "two.example.org", "GR", "el", t0)
+	c := r.art("c", []float32{0.85, -0.5268}, "three.example.org", "FR", "fr", t0)
+	r.add(t, a)
+	r.add(t, b, c)
+	if r.eventOf(t, "b") == r.eventOf(t, "a") {
+		t.Fatal("b joined a's event within one language at 0.85")
+	}
+	if r.eventOf(t, "c") != r.eventOf(t, "a") {
+		t.Fatal("c should join a's event across languages at 0.85")
+	}
+}

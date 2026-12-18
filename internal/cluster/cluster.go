@@ -91,6 +91,7 @@ type state struct {
 	ev        model.Event
 	sum       []float64 // sum of member vectors: centroid before normalising
 	seed      []float32 // the first member's vector (the centroid after a reload): keeps the event from drifting
+	seedLang  string    // the first member's language, "" after a reload
 	sources   map[string]bool
 	countries map[string]bool
 	langs     map[string]bool
@@ -258,7 +259,7 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 	isNew := map[int64]bool{}
 	for _, i := range order {
 		a, v := arts[i], vecs[i]
-		s := c.nearest(v, now)
+		s := c.nearest(v, strings.ToLower(a.Lang), now)
 		if s == nil { // a new event, saved once it has its first article
 			s = newState(model.Event{})
 			s.join(a, v, now, c.opts.Window)
@@ -344,7 +345,7 @@ func (c *Clusterer) expire(now time.Time) {
 
 // nearest returns the active event most similar to v, nil if none reaches
 // the threshold. Centroids are normalised, so a dot product is the cosine.
-func (c *Clusterer) nearest(v []float32, now time.Time) *state {
+func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 	var best *state
 	bestSim := c.opts.Threshold
 	for _, s := range c.events {
@@ -355,7 +356,14 @@ func (c *Clusterer) nearest(v []float32, now time.Time) *state {
 			// The centroid of many loosely related articles drifts towards a
 			// generic vector close to everything in a language; the seed does
 			// not, so an article must also stay close to it.
-			if s.seed != nil && embed.Cosine(v, s.seed) < c.opts.Threshold-seedSlack {
+			// Multilingual models score two headlines of one language higher
+			// than their meaning alone would: unrelated local news of one
+			// language would gather. Within a language the bar is higher.
+			bar := c.opts.Threshold - seedSlack
+			if lang != "" && lang == s.seedLang {
+				bar = c.opts.Threshold + sameLangBar
+			}
+			if s.seed != nil && embed.Cosine(v, s.seed) < bar {
 				continue
 			}
 			if best == nil || sim > bestSim || s.ev.ID < best.ev.ID {
@@ -370,11 +378,16 @@ func (c *Clusterer) nearest(v []float32, now time.Time) *state {
 // an article may be.
 const seedSlack = 0.05
 
+// sameLangBar is how much more similar to an event's seed an article of the
+// seed's own language must be than the threshold.
+const sameLangBar = 0.1
+
 // join adds an article and its vector to the event.
 func (s *state) join(a model.Article, v []float32, now time.Time, window time.Duration) {
 	if len(s.sum) != len(v) { // first article, or a model change
 		s.sum = make([]float64, len(v))
 		s.seed = v
+		s.seedLang = strings.ToLower(a.Lang)
 	}
 	for i, x := range v {
 		s.sum[i] += float64(x)
