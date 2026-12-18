@@ -21,16 +21,15 @@ RSS, HN, arXiv  dedupe       model (Ollama   clustering     countries,    told t
 3. **Embeddings**: each new title becomes a vector of a multilingual model, so « Séisme au
    Japon », "Japan earthquake" and « 日本で地震 » land close together. The model is served over HTTP
    by an OpenAI-compatible `/v1/embeddings` endpoint: an Ollama sidecar or an API. The recommended
-   model is `paraphrase-multilingual`: on short headlines it separated "the same story in another
-   language" from "another story on the same subject" better than `bge-m3`, which merged distinct
-   stories (measured on a real day), and it is about three times faster on a CPU.
+   model is `paraphrase-multilingual` (why, and on which machine: [docs/embedding-hardware.md](docs/embedding-hardware.md)).
 4. **Events**: an article joins the active event whose centroid is closest, above a similarity
-   threshold, or starts a new one. An event is one story, told by every outlet in every language.
-5. **Score**: how many distinct outlets and outlet countries tell it, and how fast it grows
-   (articles per hour over the last hour).
+   threshold, or starts a new one. After each batch, two events whose centroids reach 0.85 are
+   merged into the older one (the same story opened twice). An event's topic is a vote of its
+   articles (their text, and their source's hint).
+5. **Score**: how many distinct outlets and outlet countries tell it, and how fast it grows.
+   Copies of one syndicated headline count one outlet.
 6. **Rising**: an event whose coverage grows much faster than its baseline is flagged rising, and
    `world://rising` tells its subscribers.
-
 7. **Storylines**: every 15 minutes, events covered by 3 outlets or more are linked to the
    long-running story they continue (a war, a strike, an election), so a story keeps its days
    ("day 12 of …") after its events are pruned.
@@ -39,10 +38,20 @@ RSS, HN, arXiv  dedupe       model (Ollama   clustering     countries,    told t
 
 News is pruned after the retention period: sismo keeps the world's recent memory, not an archive.
 
+**Nothing is lost while the model is away.** An article is stored before it is embedded; one the
+embedder could not take stays in the database, in no event, and the backlog is drained every
+minute (500 at a time, oldest first), across restarts too. The embedder fails fast: it gives up
+connecting after 3 seconds, then stops calling a server that is down for 30 seconds, doubled at
+each failure up to 10 minutes, and logs one line when it goes down and one when it is back.
+`world_status` shows the `backlog` and the `cluster_error` meanwhile.
+
 **Warm-up.** On an empty database every story looks new, so nothing is reported rising for the
-first 2 hours; after any start, each source's first fetch is quiet too. Sources keep their state
-(what they already read) in a file next to the database (`sismo.db` → `sismo.state.json`), so a
-restart does not read everything again.
+first 2 hours; after any start, each source's first fetch is quiet too.
+
+**Files next to the database.** `sismo.db` comes with `sismo.state.json` (what each source already
+read, so a restart does not read everything again) and `sismo.means.json` (the clusterer's
+per-language means, see `internal/cluster`). Losing either is harmless: the sources read again
+what they still offer (the store drops what it already has) and the means are learned again.
 
 ## Tools and resources
 
@@ -57,7 +66,7 @@ below).
 | `world_event` | one event by its `id`: its numbers and its articles by outlet country (headline, outlet, language, URL, `published`); copies of one syndicated headline show once, with `copies: n` |
 | `world_compare` | how each outlet country tells one event: its outlets' headlines and summaries in their own language, with `published` and `copies`. sismo does not compare: the model does |
 | `world_search` | articles holding every word as a whole word (a capitalised word such as `AI` or `EU` matches only capitals), with the stories they belong to; articles of stories covered by 2 outlets or more first, then the newest. `min_sources` keeps only stories covered by at least that many outlets |
-| `world_status` | each source (interval, last fetch, last error, counts since start), the totals, and `events_24h`: the true number of stories seen in the last 24 hours |
+| `world_status` | each source (interval, last fetch, last error, counts since start), the totals, `events_24h` (the true number of stories seen in the last 24 hours), and, when there are, the `backlog` (articles waiting for the embedder) and the `cluster_error` |
 | `world_live` | live TV news channels to watch a story: about 50 official broadcasters' free 24/7 YouTube streams in 15 languages, ranked for an `event_id` (the countries it is about, then its outlets', then international channels) or a `country` and `lang`. Each with `live_now` and `now_showing` (checked on demand, at most every 30 minutes), a `watch_url` and an `embed_url` for an iframe |
 | `world_stories` | the long-running stories (`since`, default `7d`; `topic`; `min_events`, default 2), most active first: `day` (« Nᵉ jour de… », in UTC calendar days), `trend` (`new` under 36 h, `rising`, `steady`, `fading`: outlets of the last 24 h against the daily mean of the 2 days before), `daily` outlets over 14 days, `latest_event` |
 | `world_story` | one story by its `id`: its timeline, the newest day first, each day's events (id, title, outlets, places) |
@@ -88,12 +97,19 @@ minutes (a read of SQLite, no model).
 
 ## The page
 
-Over HTTP, sismo also serves its own page at `/`: a world map with each story of the last 24 hours on
-the country it is about, sized by its score (rising ones in amber), the top stories with a topic
-filter and each story's headlines by outlet country (with the live channel showing it, when one
-does), the long-running stories, and a seismograph strip of the articles published per 15 minutes. It refreshes every minute. With `MCP_TOKEN` set, open `/?token=<token>`
-once: the token becomes a cookie and leaves the address. Its JSON is at `/api/events`,
-`/api/event/{id}`, `/api/activity`, `/api/stories`, `/api/story/{id}` and `/api/live/{id}`.
+Over HTTP, sismo also serves its own page at `/`: a world map with each story of the last 24 hours
+on the country it is about, sized by its score (rising ones in amber), the top stories with a
+topic filter and each story's headlines by outlet country (with the live channel showing it, when
+one does), the long-running stories, and a seismograph strip of the articles published per 15
+minutes. It refreshes every minute, in French by default with an English switch (remembered by
+the browser).
+
+It is static files embedded in the binary, no CDN, under a strict Content-Security-Policy (its own
+scripts and styles only, no inline code, YouTube's embeds as the only frames): every headline comes
+from the outside world, and should one reach the page as HTML, the browser runs nothing. With
+`MCP_TOKEN` set, open `/?token=<token>` once: the token becomes a cookie and leaves the address.
+Its JSON is at `/api/events`, `/api/event/{id}`, `/api/activity`, `/api/stories`,
+`/api/story/{id}` and `/api/live/{id}`.
 
 ## Configuration
 
@@ -106,15 +122,22 @@ once: the token becomes a cookie and leaves the address. Its JSON is at `/api/ev
 | `SISMO_EMBED_MODEL` | | the embedding model, a multilingual one (`sismo-embed` in the compose file: `paraphrase-multilingual` with its threads capped) |
 | `SISMO_EMBED_KEY`, `SISMO_EMBED_KEY_FILE` | | the API's key, when it needs one (the file wins) |
 | `SISMO_EMBED_PREFIX` | | a text put before each title, for the models trained with one (e5: `query: `) |
-| `SISMO_EMBED_PARALLEL` | 2 | embedding requests in flight at once |
+| `SISMO_EMBED_PARALLEL` | `2` | embedding requests in flight at once |
 | `SISMO_SOURCES` | all | the sources to run, by commas: `gdelt,rss,hn,arxiv` |
 | `SISMO_FEEDS_FILE` | built-in list | a JSON list of feeds replacing the built-in ones |
-| `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins); without one, sismo warns that anyone who reaches it can use it |
+| `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins). Without one, sismo warns that anyone who reaches it can use it, and `/mcp` keeps the MCP SDK's guard against DNS rebinding (a request reaching it on a loopback address must name `localhost` as its host), so a web page cannot reach a local sismo; with one, the token is the guard |
 | `SISMO_RETENTION` | `14d` | how long news is kept: days (`14d`) or a duration (`72h`) |
 | `-once` | | fetch every source once, print the top stories and exit: to try a configuration |
 | `SISMO_SERVE_ONLY`, `-serve-only` | | serve MCP on the database as it is, reading no source and needing no model: a snapshot, a demo |
 
-Changing the embedding model makes the stored vectors meaningless: start from an empty database.
+Where a row has a variable and a flag, the flag wins. Changing the embedding model makes the
+stored vectors meaningless: vectors of two models never mix, so start from an empty database (and
+never fall back to another model while the usual one is away: the backlog waits for it).
+
+**Safety.** sismo reads the open web, so what it reads is capped: a response at 64 MiB, a GDELT
+file once unzipped (a zip bomb stops there), the third-party text it keeps. A redirect from a
+public address into the private network (localhost, the LAN, cloud metadata) is refused, as is
+any scheme but `http` and `https`. An MCP request body is capped at 1 MiB.
 
 ## Running
 
@@ -132,10 +155,12 @@ curl -s localhost:8080/healthz
 
 The compose file says how to use an API (OpenAI, Mistral) instead of the sidecar.
 
-**Hardware.** Local embedding needs a CPU with AVX2: measured at about 25-50 headlines a second on
-an Apple M2 Pro CPU in Docker. A NAS on an Intel Pentium Silver or Celeron (no AVX) is about 100
-times slower: there, use an embedding API, or point `SISMO_EMBED_URL` at an Ollama on another
-machine of the LAN.
+**Hardware.** The whole world feed needs about 4.5 headlines embedded a second, with bursts at
+each GDELT pass. A CPU with AVX2 keeps up (about 25-50 a second on an Apple M2 Pro CPU in Docker);
+an entry NAS on an Intel Celeron or Pentium Silver (no AVX2) is about 100 times too slow, whatever
+the model. There, use an embedding API, or point `SISMO_EMBED_URL` at an Ollama serving the same
+model on another machine of the LAN: while it sleeps, the articles wait in the backlog.
+Measurements, models compared and costs: [docs/embedding-hardware.md](docs/embedding-hardware.md).
 
 Alone, with an API:
 
@@ -164,15 +189,16 @@ claude mcp add sismo -e SISMO_EMBED_URL=http://localhost:11434 \
 
 ### In Eriphe
 
-Add it in Settings → Tools as a server of its own (`http://<host>:8080/mcp`, the bearer token),
+Add it in Réglages → Outils as a server of its own (`http://<host>:8080/mcp`, the bearer token),
 reads free and writes on approval (`world_watch` is its only write). A monitor on
 `world://rising`, one on each project's `world://watch/{name}`, and three skills (the world this
-morning, what touches your projects, project ideas) make it Eriphe's watch on the world: [docs/eriphe.md](docs/eriphe.md).
+morning, what touches your projects, project ideas) make it Eriphe's watch on the world:
+[docs/eriphe.md](docs/eriphe.md).
 
 ## Example
 
-A morning briefing was produced from a real day's data through these tools only: `world_events` to pick the stories, `world_event` for
-sources and dates, `world_compare` for how each country frames them. It held 10 facts across tech,
+A morning briefing was produced from a real day's data through these tools only: `world_events`
+to pick the stories, `world_event` for sources and dates, `world_compare` for how each country frames them. It held 10 facts across tech,
 geopolitics, politics and economy, each with what happened, why it matters, and, where outlets
 diverged, the headlines of each country side by side, with links to the articles. The skill that
 writes it is [docs/skills/le-monde-ce-matin](docs/skills/le-monde-ce-matin/SKILL.md).
@@ -192,7 +218,7 @@ Hacker News and arXiv servers, and reads the result through a real MCP client.
 
 To judge a change of the clusterer on real data, `clustereval` replays a database's articles
 (read only) through a new clusterer and prints the top events; embeddings are cached, so a second
-run is free:
+run is free (`-threshold` and `-merge` try other thresholds):
 
 ```sh
 go run ./internal/cluster/cmd/clustereval -db run/sismo.db \
@@ -201,5 +227,6 @@ go run ./internal/cluster/cmd/clustereval -db run/sismo.db \
 
 `internal/model` is the contract between the packages: `source`, `store`, `embed`, `cluster`,
 `engine`, `story` (storylines), `watch` (watches), `news` (words, folding, syndicated copies,
-durations, shared by the others), `live`, `mcpserver` and `web` (the page). A tag `vX.Y.Z` publishes `ghcr.io/alexis-marcel/sismo` for amd64 and
-arm64.
+durations, shared by the others), `live` (live TV channels), `mcpserver` and `web` (the page).
+Each package's doc comment says what it does. A tag `vX.Y.Z` publishes
+`ghcr.io/alexis-marcel/sismo` for amd64 and arm64.

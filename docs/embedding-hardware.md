@@ -46,9 +46,11 @@ paraphrase-multilingual stays the model; what matters is where it runs.
   before switching, and calibrate the clustering threshold for the model: it was set for
   paraphrase-multilingual.
 - **Another machine of the network** (a Mac, a PC with a GPU) running Ollama, with sismo on the
-  server pointing `SISMO_EMBED_URL` at it. While that machine sleeps, sismo keeps the articles it
-  could not cluster (up to 5,000, about 20 minutes of GDELT) and clusters them when the model
-  answers again; past that it drops the oldest. Every endpoint must serve **the same model**:
+  server pointing `SISMO_EMBED_URL` at it. While that machine sleeps, nothing is lost: sismo stores every
+  article, gives up on the sleeping host within 3 seconds (then stops calling it for 30 seconds,
+  doubled up to 10 minutes), and the articles it could not cluster wait in the database until the
+  model answers again, drained every minute, across restarts too (`world_status` shows the
+  `backlog`). Only the retention prunes them, like any article. Every endpoint must serve **the same model**:
   vectors of two models cannot be compared, so falling back to another model (or an API) when the
   machine sleeps would split every story in two.
 - **Fewer sources.** Without GDELT, the RSS feeds, Hacker News and arXiv bring a few thousand

@@ -4,9 +4,11 @@
 // Each article is embedded (its title, stripped of the outlet's own name or
 // section, and the first sentence of its summary). Vectors are compared once
 // their language's mean is removed, and an article the model cannot tell
-// apart from the mean (generic) stays alone; see mean.go. An article joins the active event whose centroid is the most similar, if that
-// cosine similarity reaches Options.Threshold; otherwise it opens a new event.
-// An event stays active while it has been seen within Options.Window.
+// apart from the mean (generic) stays alone; see mean.go. The running means
+// are kept in Options.MeansPath, so a restart compares as the last run did.
+// An article joins the active event whose centroid is the most similar, if
+// that cosine similarity reaches Options.Threshold; otherwise it opens a new
+// event. An event stays active while it has been seen within Options.Window.
 //
 // For each event the clusterer keeps the distinct outlets, outlet countries,
 // languages and places, picks a representative headline, guesses a topic and
@@ -18,9 +20,10 @@
 //
 // The same story can still open two events (a headline worded far from the
 // first one's seeds its own); after each batch, events whose centroids reach
-// Options.MergeThreshold are merged into the older one (see merge.go). An
-// event's topic is the one its sources hint, else the topic most of its
-// articles are closest to.
+// Options.MergeThreshold (0.85 by default) are merged into the older one
+// (see merge.go).
+// An event's topic is a vote of its articles: each votes for the topic its
+// text is closest to, and once more for its source's hint, if any.
 //
 // cmd/clustereval replays a real database's articles through the clusterer
 // and prints the top events, to judge a change on real data.

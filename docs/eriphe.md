@@ -11,6 +11,19 @@ token. Nothing in Eriphe knows sismo by name. Three pieces make it Eriphe's watc
 3. **skills** in French, that Eriphe writes and you approve: the world this morning, what touches
    your projects, project ideas.
 
+## Premiers pas dans Eriphe
+
+Une fois sismo lancé et ajouté comme outil `monde` (section 1) :
+
+1. **Approuver les outils.** Dans Réglages → Outils, accepte les outils de `monde` dans
+   « Outils à revoir », puis règle l'accès sur « Lecture libre, écriture
+   sur accord ».
+2. **Créer les trois skills** à partir de [skills/](skills/) : « Le monde ce matin »,
+   « Ça touche mes projets » (un par projet) et « Idées de projets » (section 3).
+3. **Ajouter une veille par projet** : demande à Eriphe la veille `world_watch` du projet et le
+   moniteur `monde-<projet>` sur `world://watch/<projet>` (une carte chacun, section 2).
+4. **Ajouter le moniteur `monde-monte`** sur `world://rising`, toutes les 5 minutes (section 2).
+
 What follows is how Eriphe's `main` works today (eriphe-core's README: Tool catalog, Access grid,
 Monitors, Triggered skills, Drawing attention).
 
