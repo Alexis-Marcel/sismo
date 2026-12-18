@@ -55,6 +55,8 @@ const TEXT = {
     goneLine: "Ce fil n'est plus conservé.",
     score: "Score", articles: "Articles", outletsK: "Médias", perHour: "Par heure",
     about: "Lieux", languages: "Langues", seen: "Vu",
+    credit: "Données : GDELT Project, flux RSS des médias cités, Hacker News, arXiv. Titres et liens seulement ; chaque article renvoie à sa source.",
+    byCountry: "Comment chaque pays la raconte", keys: "j/k : parcourir · Entrée : ouvrir · Échap : retour",
     seenLine: (a, b) => `pour la première fois ${a}, en dernier ${b}`,
     ago: (d) => `il y a ${d}`, min: "min", h: "h", d: "j",
     live: "Direct", lookingLive: "recherche d'une chaîne…", noLive: "aucune chaîne en direct", na: "indisponible",
@@ -101,6 +103,8 @@ const TEXT = {
     goneLine: "This storyline is no longer kept.",
     score: "Score", articles: "Articles", outletsK: "Outlets", perHour: "Per hour",
     about: "About", languages: "Languages", seen: "Seen",
+    credit: "Data: GDELT Project, the RSS feeds of the outlets cited, Hacker News, arXiv. Headlines and links only; every article links to its source.",
+    byCountry: "How each country tells it", keys: "j/k: move · Enter: open · Esc: back",
     seenLine: (a, b) => `first ${a}, last ${b}`,
     ago: (d) => `${d} ago`, min: "min", h: "h", d: "d",
     live: "Live", lookingLive: "looking for a channel…", noLive: "no channel live now", na: "not available",
@@ -241,9 +245,13 @@ function shown() {
 
 function drawMarks() {
   const w = state.world;
+  const events = shown();
+  // the same stories with the same scores in the same language: keep the drawn map
+  const key = state.lang + "|" + events.map((e) => `${e.id}:${e.score}:${e.rising ? 1 : 0}:${e.places[0] || ""}`).join(",");
+  if (key === state.marksKey && state.rising !== undefined) { focus(); return; }
+  state.marksKey = key;
   const marks = $("marks");
   const lands = document.querySelectorAll(".land");
-  const events = shown();
   const placed = events.filter((e) => e.places.length && w.centres[e.places[0]]);
   const max = Math.max(1, ...placed.map((e) => e.score));
   const covered = new Set(placed.map((e) => e.places[0]));
@@ -309,7 +317,10 @@ function focus() {
   document.querySelectorAll(".mark").forEach((m) => m.classList.toggle("hot", +m.dataset.id === id));
   const places = new Set(e ? e.places : []);
   document.querySelectorAll(".land").forEach((l) => l.classList.toggle("focus", places.has(l.dataset.iso)));
-  document.querySelectorAll("#list li, #feed li").forEach((li) => li.classList.toggle("hot", +li.dataset.id === state.hot));
+  document.querySelectorAll("#list li, #feed li, #lines li").forEach((li) => {
+    li.classList.toggle("hot", +li.dataset.id === state.hot);
+    li.classList.toggle("cursor", li.dataset.id === String(state.cursor));
+  });
 }
 
 function hover(id, ev) {
@@ -403,6 +414,8 @@ function mount(...kids) {
   $("list-view").hidden = true;
   $("detail-view").hidden = false;
   $("detail-view").scrollTop = 0;
+  // on a narrow screen the page itself scrolls: bring the detail to the top
+  if (matchMedia("(max-width: 800px)").matches) $("detail-view").scrollIntoView({ block: "start" });
 }
 
 const current = (kind, id) => {
@@ -434,11 +447,22 @@ async function showEvent(id) {
     el("p", { class: "d-line" }, el("b", null, t("languages")), e.langs.join(" ") || "—"),
     el("p", { class: "d-line" }, el("b", null, t("seen")), t("seenLine", ago(e.first_seen), ago(e.last_seen))),
     liveBox,
+    d.groups.length ? el("h2", { class: "d-sub" }, t("byCountry")) : null,
     el("div", null, d.groups.map((g) => el("section", { class: "group" },
-      el("h3", null, name(g.country), el("span", null, t("outlet", g.outlets))),
+      el("h3", null,
+        el("span", { class: "cc" }, g.country || "··"),
+        el("span", { class: "cn" }, name(g.country)),
+        el("span", { class: "gl" }, [langsOf(g.headlines), t("outlet", g.outlets)].filter(Boolean).join(" · "))),
       g.headlines.map((h) => headline(h))))),
   );
   drawLive(id, liveBox);
+}
+
+// langsOf is the distinct languages of a country's headlines, most used first.
+function langsOf(hs) {
+  const n = new Map();
+  for (const h of hs) if (h.lang) n.set(h.lang, (n.get(h.lang) || 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([l]) => l.toUpperCase()).join(" ");
 }
 
 // headline is one article: a link when its URL is http(s), plain text otherwise.
@@ -947,6 +971,45 @@ async function refresh() {
   }
 }
 
+/* ---------- keyboard ---------- */
+
+// rows is the list items the keyboard moves through in the visible view.
+function rows() {
+  if (!$("detail-view").hidden) return [];
+  const box = state.view === "lines" ? $("lines") : state.view === "feed" ? $("feed") : $("list");
+  return [...box.querySelectorAll("li[data-id]")];
+}
+
+// onKey: j/k move through the list, Enter opens, Esc goes back,
+// / focuses the first field of the view. Typing in a field is left alone.
+function onKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "select" || tag === "textarea") {
+    if (e.key === "Escape") e.target.blur();
+    return;
+  }
+  if (e.key === "Escape") { if (state.trail.length) close(); return; }
+  const rs = rows();
+  if (e.key === "/") {
+    const f = document.querySelector("#list-view input:not([hidden]), #list-view select");
+    if (f && f.offsetParent) { e.preventDefault(); f.focus(); }
+    return;
+  }
+  if (!rs.length) return;
+  let i = rs.findIndex((li) => li.dataset.id === String(state.cursor));
+  if (e.key === "j" || e.key === "ArrowDown" && i >= 0) i = Math.min(rs.length - 1, i + 1);
+  else if (e.key === "k" || e.key === "ArrowUp" && i >= 0) i = Math.max(0, i - 1);
+  else if (e.key === "Enter" && i >= 0 && !(e.target.closest && e.target.closest("button, a"))) { e.preventDefault(); rs[i].click(); return; }
+  else return;
+  e.preventDefault();
+  const li = rs[Math.max(i, 0)];
+  state.cursor = li.dataset.id;
+  state.hot = +li.dataset.id;
+  focus();
+  li.scrollIntoView({ block: "nearest" });
+}
+
 async function start() {
   texts();
   document.querySelectorAll("#lang button").forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
@@ -956,7 +1019,7 @@ async function start() {
   $("tab-top").addEventListener("click", () => setView("top"));
   $("tab-lines").addEventListener("click", () => setView("lines"));
   $("tab-feed").addEventListener("click", () => setView("feed"));
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  document.addEventListener("keydown", onKey);
   state.world = await get("world.json");
   drawWorld();
   await refresh();
