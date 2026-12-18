@@ -444,6 +444,13 @@ func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 		if now.Sub(s.ev.LastSeen) >= c.opts.Window {
 			continue
 		}
+		// The fast dot product sums in another order, so it may differ from
+		// dot by at most dotSlack: only a row it puts within that slack of
+		// the bar is computed again exactly, which keeps the choice
+		// identical to a plain scan.
+		if fastDot(v, s.ev.Centroid) < bestSim-dotSlack {
+			continue
+		}
 		if sim := dot(v, s.ev.Centroid); sim >= bestSim {
 			// The centroid of many loosely related articles drifts towards a
 			// generic vector close to everything in a language; the seed does

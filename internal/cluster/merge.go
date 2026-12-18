@@ -73,6 +73,9 @@ func (c *Clusterer) closest(s *state) *state {
 		if o == s || o.ev.Articles < 2 {
 			continue
 		}
+		if fastDot(s.ev.Centroid, o.ev.Centroid) < bestSim-dotSlack {
+			continue // far below the bar: the exact product cannot reach it
+		}
 		if sim := dot(s.ev.Centroid, o.ev.Centroid); sim >= bestSim {
 			best, bestSim = o, sim
 		}

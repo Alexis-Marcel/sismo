@@ -194,3 +194,37 @@ func dot(a, b []float32) float64 {
 	}
 	return float64(d)
 }
+
+// dotSlack bounds how far fastDot and dot can each stray from the exact
+// product of two unit vectors: float32 summation of n terms errs by at most
+// about n·2⁻²⁴·Σ|aᵢbᵢ| ≤ n·6e-8 (Cauchy-Schwarz), 6e-5 for n = 1024. The
+// slack covers both errors for vectors of up to 1024 dimensions with room
+// to spare; longer vectors fall back to dot.
+const dotSlack = 1e-3
+
+// fastDot is dot with eight independent accumulators, so the additions
+// overlap instead of waiting on each other. It may differ from dot by up to
+// dotSlack; callers use it only to skip rows far below a bar.
+func fastDot(a, b []float32) float64 {
+	if len(a) != len(b) || len(a) > 1024 {
+		return dot(a, b)
+	}
+	b = b[:len(a)]
+	var s0, s1, s2, s3, s4, s5, s6, s7 float32
+	i := 0
+	for ; i+8 <= len(a); i += 8 {
+		x, y := a[i:i+8:i+8], b[i:i+8:i+8]
+		s0 += x[0] * y[0]
+		s1 += x[1] * y[1]
+		s2 += x[2] * y[2]
+		s3 += x[3] * y[3]
+		s4 += x[4] * y[4]
+		s5 += x[5] * y[5]
+		s6 += x[6] * y[6]
+		s7 += x[7] * y[7]
+	}
+	for ; i < len(a); i++ {
+		s0 += a[i] * b[i]
+	}
+	return float64(((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7)))
+}
