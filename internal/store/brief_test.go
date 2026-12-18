@@ -59,3 +59,16 @@ func TestProfiles(t *testing.T) {
 		t.Fatalf("after delete: %v", err)
 	}
 }
+
+// Every saver gets the same limits.
+func TestProfileNormalized(t *testing.T) {
+	in := make([]string, 30)
+	for i := range in {
+		in[i] = " x "
+	}
+	in[0] = "  "
+	p := Profile{Name: " Sam ", Country: " fr", Per: 99, Interests: in}.Normalized()
+	if p.Name != "Sam" || p.Country != "FR" || p.Per != MaxPer || len(p.Interests) != MaxInterests || p.Interests[0] != "x" {
+		t.Fatalf("%+v", p)
+	}
+}

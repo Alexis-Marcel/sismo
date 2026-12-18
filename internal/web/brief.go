@@ -61,7 +61,7 @@ func (o Options) brief(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad per", http.StatusBadRequest)
 			return
 		}
-		p.Per = min(n, 20)
+		p.Per = min(n, store.MaxPer)
 	}
 	b, err := brief.Build(r.Context(), o.Store, o.Embedder, p)
 	if err != nil {
@@ -153,11 +153,9 @@ func (o Options) putProfile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad profile", http.StatusBadRequest)
 		return
 	}
-	p := store.Profile{Name: name, Country: strings.ToUpper(strings.TrimSpace(in.Country)), Neighbors: in.Neighbors, Per: min(max(in.Per, 0), 20)}
+	p := store.Profile{Name: name, Country: strings.ToUpper(strings.TrimSpace(in.Country)), Neighbors: in.Neighbors, Per: in.Per}
 	for _, x := range in.Interests {
-		if x = strings.TrimSpace(x); x != "" && len(p.Interests) < 20 {
-			p.Interests = append(p.Interests, x)
-		}
+		p.Interests = append(p.Interests, x) // SaveProfile holds them to the limits
 	}
 	if in.Since != "" {
 		d, err := news.ParseDuration(in.Since)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,28 @@ type Profile struct {
 	Since     time.Duration // 0: the briefing's default
 	Per       int           // 0: the briefing's default
 	Updated   time.Time
+}
+
+// Profile limits, the same whoever saves the profile (MCP or the page).
+const (
+	MaxPer       = 15  // stories per section
+	MaxInterests = 20  // interests per profile
+	maxInterest  = 300 // bytes of one interest (an alias list)
+)
+
+// Normalized trims a profile and holds it to the limits.
+func (p Profile) Normalized() Profile {
+	p.Name = strings.TrimSpace(p.Name)
+	p.Country = strings.ToUpper(strings.TrimSpace(p.Country))
+	p.Per = min(max(p.Per, 0), MaxPer)
+	var in []string
+	for _, x := range p.Interests {
+		if x = strings.TrimSpace(x); x != "" && len(x) <= maxInterest && len(in) < MaxInterests {
+			in = append(in, x)
+		}
+	}
+	p.Interests = in
+	return p
 }
 
 // profileSchema stands apart from the migrated schema: made when first asked for.
@@ -79,6 +102,7 @@ func (s *Store) Profile(ctx context.Context, name string) (Profile, error) {
 
 // SaveProfile inserts or replaces a profile; Updated is set to now.
 func (s *Store) SaveProfile(ctx context.Context, p Profile) error {
+	p = p.Normalized()
 	if p.Name == "" {
 		return errors.New("store: a profile needs a name")
 	}

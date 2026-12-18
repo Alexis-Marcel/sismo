@@ -183,7 +183,7 @@ func (s *Server) profile(ctx context.Context, in profileIn) (profileResult, erro
 			}
 		}
 		if in.Per > 0 {
-			p.Per = min(in.Per, 15)
+			p.Per = in.Per // SaveProfile holds it to store.MaxPer
 		}
 		if err := ps.SaveProfile(ctx, p); err != nil {
 			return profileResult{}, err
