@@ -51,7 +51,7 @@ func (c *Clusterer) loadProtos(ctx context.Context) error {
 	}
 	protos := make(map[string][]float32, len(names))
 	for i, n := range names {
-		protos[n] = vs[i]
+		protos[n] = embed.Normalize(vs[i])
 	}
 	c.mu.Lock()
 	c.protos = protos
@@ -74,7 +74,7 @@ func (c *Clusterer) nearestTopic(v []float32) string {
 	best, bestSim := "other", -2.0
 	for _, t := range model.Topics {
 		if p, ok := c.cprotos[t]; ok {
-			if sim := embed.Cosine(p, v); sim > bestSim {
+			if sim := dot(p, v); sim > bestSim {
 				best, bestSim = t, sim
 			}
 		}

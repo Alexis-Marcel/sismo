@@ -180,3 +180,17 @@ func (sp *space) load(path string) error {
 	sp.update()
 	return nil
 }
+
+// dot is the cosine of two unit vectors. Every vector the clusterer compares
+// (centred articles, seeds, centroids, prototypes) is kept normalised, so the
+// norms embed.Cosine recomputes are not needed on the hot path.
+func dot(a, b []float32) float64 {
+	if len(a) != len(b) {
+		return 0
+	}
+	var d float32
+	for i, x := range a {
+		d += x * b[i]
+	}
+	return float64(d)
+}

@@ -169,6 +169,7 @@ func (c *Clusterer) Load(ctx context.Context) error {
 		}
 		s.seed = slices.Clone(ev.Centroid)
 		for _, a := range arts {
+			c.affixes.observe(a.Source, a.Title) // relearn the outlets' frames
 			s.note(a, now, c.opts.Window)
 		}
 		s.titles = []candidate{{title: ev.Title}}
@@ -184,11 +185,14 @@ func newState(ev model.Event) *state {
 }
 
 // note records an article's outlet, country, language, places, hints and
-// arrival. A syndicated copy (a title another outlet of the event already
-// ran) counts as that outlet: wire copy republished by a chain is one voice.
+// arrival. A syndicated copy (a title another outlet of the same country
+// already ran in the event) counts as that outlet: a local chain republishing
+// one story is one voice. The same wire headline run in several countries is
+// a story travelling, and each outlet counts.
 func (s *state) note(a model.Article, now time.Time, window time.Duration) {
 	src := a.Source
 	if k := letters(a.Title); k != "" {
+		k += "\x00" + strings.ToUpper(a.Country)
 		if first, ok := s.copies[k]; ok {
 			src = first
 		} else {
@@ -424,7 +428,7 @@ func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 		if now.Sub(s.ev.LastSeen) >= c.opts.Window {
 			continue
 		}
-		if sim := embed.Cosine(v, s.ev.Centroid); sim >= bestSim {
+		if sim := dot(v, s.ev.Centroid); sim >= bestSim {
 			// The centroid of many loosely related articles drifts towards a
 			// generic vector close to everything in a language; the seed does
 			// not, so an article must also stay close to it.
@@ -435,7 +439,7 @@ func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 			if lang != "" && lang == s.seedLang {
 				bar = c.opts.Threshold + c.opts.SameLangBar
 			}
-			if s.seed != nil && embed.Cosine(v, s.seed) < bar {
+			if s.seed != nil && dot(v, s.seed) < bar {
 				continue
 			}
 			if best == nil || sim > bestSim || s.ev.ID < best.ev.ID {
@@ -579,7 +583,7 @@ func (s *state) pickTitle(threshold float64) {
 	score := func(c candidate) float64 {
 		sim := threshold
 		if c.vec != nil {
-			sim = embed.Cosine(c.vec, s.ev.Centroid)
+			sim = dot(c.vec, s.ev.Centroid)
 		}
 		if c.lang == "en" || c.lang == "fr" {
 			sim += 0.03

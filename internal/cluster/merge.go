@@ -18,7 +18,10 @@ import (
 // 0.93 for the Crimean bridge and the Epstein veto in a real run, while the
 // closest distinct stories, two central banks raising rates, stay at 0.63).
 // After each batch, an event touched whose centroid is that close to another
-// is merged into the older one.
+// is merged into the older one. Only events of two articles or more merge: a
+// lone article that close to an event was kept out by the seed bar, and a
+// merge must not undo that (it would also cost a pass over every event for
+// each of the many single-article ones).
 
 // DefaultMergeThreshold is the centroid cosine from which two events are one.
 const DefaultMergeThreshold = 0.85
@@ -34,7 +37,7 @@ func (c *Clusterer) mergeTouched(ctx context.Context, touched map[int64]*state) 
 	ids := slices.Sorted(maps.Keys(touched)) // a stable order, for reproducible merges
 	for _, id := range ids {
 		s := touched[id]
-		if s == nil {
+		if s == nil || s.ev.Articles < 2 {
 			continue
 		}
 		if c.events[id] != s {
@@ -67,10 +70,10 @@ func (c *Clusterer) closest(s *state) *state {
 	var best *state
 	bestSim := c.opts.MergeThreshold
 	for _, o := range c.events {
-		if o == s {
+		if o == s || o.ev.Articles < 2 {
 			continue
 		}
-		if sim := embed.Cosine(s.ev.Centroid, o.ev.Centroid); sim >= bestSim {
+		if sim := dot(s.ev.Centroid, o.ev.Centroid); sim >= bestSim {
 			best, bestSim = o, sim
 		}
 	}
