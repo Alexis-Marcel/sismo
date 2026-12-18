@@ -20,15 +20,21 @@ import (
 // in two languages scored 0.73 to 0.92 (Japanese against English, the
 // hardest, 0.73), different stories on the same subject 0.29 to 0.57 (two
 // earthquakes in two countries, 0.57; iPhone against Galaxy launch, 0.52).
-// 0.65 sits in the middle of that gap. bge-m3 has no such gap on short
+// 0.65 sits in the middle of that gap. With a summary sentence added (as Text
+// does) the gap widens: 0.77 and above for one story, 0.56 and below for
+// different ones. bge-m3 has no such gap on short
 // headlines (0.60 for one story in Japanese and English, 0.71 for iPhone
-// against Galaxy): it clusters worse here, whatever the threshold.
+// against Galaxy): at 0.65 it merges those two launches and splits the
+// Japanese headline when it arrives before the French one.
 const DefaultThreshold = 0.65
 
-// HashThreshold suits embed.NewHash, which only sees shared words: same-language
-// paraphrases score 0.4 to 0.5, so it is set high to merge little and wrongly
-// rarely.
-const HashThreshold = 0.5
+// HashThreshold suits embed.NewHash, which only sees shared words: the same
+// headline lightly reworded (wire copy republished) scores about 0.8, while
+// different stories worded alike reach 0.64 ("Séisme de magnitude 7 au large
+// du Japon" against "Séisme de magnitude 6 en Turquie"). Looser paraphrases
+// (0.4 to 0.5) stay apart: the hash embedder merges little, never across
+// languages.
+const HashThreshold = 0.7
 
 // ThresholdFor returns the default threshold for an embedder, by its name.
 func ThresholdFor(embedderName string) float64 {
@@ -247,20 +253,24 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 	defer c.mu.Unlock()
 	c.expire(now)
 	touched := map[int64]*state{}
+	isNew := map[int64]bool{}
 	for _, i := range order {
 		a, v := arts[i], vecs[i]
 		s := c.nearest(v, now)
-		if s == nil {
-			s = newState(model.Event{FirstSeen: articleTime(a, now)})
-			s.sum = make([]float64, len(v))
+		if s == nil { // a new event, saved once it has its first article
+			s = newState(model.Event{})
+			s.join(a, v, now, c.opts.Window)
+			c.refresh(s, now)
 			if err := c.st.SaveEvent(ctx, &s.ev); err != nil {
 				return nil, nil, fmt.Errorf("cluster: save event: %w", err)
 			}
-			if now.Sub(s.ev.FirstSeen) < c.opts.Window {
+			isNew[s.ev.ID] = true
+			if now.Sub(s.ev.LastSeen) < c.opts.Window {
 				c.events[s.ev.ID] = s
 			}
+		} else {
+			s.join(a, v, now, c.opts.Window)
 		}
-		s.join(a, v, now, c.opts.Window)
 		touched[s.ev.ID] = s
 		if a.ID != 0 {
 			if err := c.st.Assign(ctx, a.ID, s.ev.ID); err != nil {
@@ -275,7 +285,7 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 	slices.Sort(ids)
 	for _, id := range ids {
 		s := touched[id]
-		was := s.ev.Rising
+		was := s.ev.Rising && !isNew[id]
 		c.refresh(s, now)
 		if err := c.st.SaveEvent(ctx, &s.ev); err != nil {
 			return nil, nil, fmt.Errorf("cluster: save event: %w", err)

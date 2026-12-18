@@ -46,6 +46,7 @@ func TestHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	same, other := Cosine(vs[0], vs[1]), Cosine(vs[0], vs[2])
+	t.Logf("paraphrase %.3f unrelated %.3f", same, other)
 	if same <= other+0.3 {
 		t.Fatalf("paraphrase %.2f not well above unrelated %.2f", same, other)
 	}
