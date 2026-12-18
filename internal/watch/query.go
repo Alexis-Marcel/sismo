@@ -15,13 +15,14 @@ type Query struct {
 }
 
 type group struct {
+	text         string // its words, for a full-text search
 	exact, loose []string
 }
 
 // ParseQuery reads a query; ok is false when it has no word.
 func ParseQuery(s string) (q Query, ok bool) {
 	for part := range strings.SplitSeq(s, ",") {
-		var g group
+		g := group{text: strings.Join(words(part), " ")}
 		for _, w := range words(part) {
 			if isAcronym(w) {
 				g.exact = append(g.exact, w)

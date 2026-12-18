@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,11 +52,12 @@ type fakeEvents struct {
 	reads  int
 }
 
-func (f *fakeEvents) Events(_ context.Context, q model.EventQuery) ([]model.Event, error) {
-	var out []model.Event
+// Search finds the events whose title holds the words, as articles.
+func (f *fakeEvents) Search(_ context.Context, words string, since time.Time, _ int) ([]model.Article, error) {
+	var out []model.Article
 	for _, e := range f.events {
-		if !e.LastSeen.Before(q.Since) {
-			out = append(out, e)
+		if !e.LastSeen.Before(since) && strings.Contains(strings.ToLower(e.Title), strings.ToLower(words)) {
+			out = append(out, model.Article{EventID: e.ID, Title: e.Title, Published: e.LastSeen})
 		}
 	}
 	return out, nil

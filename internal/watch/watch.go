@@ -161,8 +161,8 @@ func compile(x Watch) (*compiled, error) {
 }
 
 // Add creates or replaces a watch and records, without telling anyone, the
-// stories of the last 48 hours it already matches (at most the 500 most
-// important), so that its resource is useful at once.
+// stories of the last 48 hours it already matches, so that its resource is
+// useful at once.
 func (w *Watcher) Add(ctx context.Context, x Watch) (Watch, error) {
 	c, err := compile(x)
 	if err != nil {
@@ -183,7 +183,7 @@ func (w *Watcher) Add(ctx context.Context, x Watch) (Watch, error) {
 	if err := w.st.PutWatch(ctx, c.Watch); err != nil {
 		return Watch{}, err
 	}
-	evs, err := w.events.Events(ctx, model.EventQuery{Since: now.Add(-Window), Limit: 500})
+	evs, err := w.candidates(ctx, c.q, now.Add(-Window))
 	if err != nil {
 		return Watch{}, err
 	}
@@ -202,6 +202,33 @@ func (w *Watcher) Add(ctx context.Context, x Watch) (Watch, error) {
 	w.watches[c.Name] = c
 	w.mu.Unlock()
 	return c.Watch, nil
+}
+
+// maxCandidates caps the articles a new watch looks at per group of words.
+const maxCandidates = 1000
+
+// candidates are the events whose articles published since then hold the
+// words of one of the query's groups, as the store's full-text search finds
+// them; matching then checks them word for word.
+func (w *Watcher) candidates(ctx context.Context, q Query, since time.Time) ([]model.Event, error) {
+	seen := map[int64]bool{}
+	var out []model.Event
+	for _, g := range q.groups {
+		arts, err := w.events.Search(ctx, g.text, since, maxCandidates)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range arts {
+			if a.EventID == 0 || seen[a.EventID] {
+				continue
+			}
+			seen[a.EventID] = true
+			if e, _, err := w.events.Event(ctx, a.EventID); err == nil {
+				out = append(out, e)
+			}
+		}
+	}
+	return out, nil
 }
 
 // Remove drops a watch; false if there was none.

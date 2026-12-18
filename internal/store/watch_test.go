@@ -17,6 +17,13 @@ func TestWatchesPersist(t *testing.T) {
 	if err := s.SaveEvent(ctx, &ev); err != nil {
 		t.Fatal(err)
 	}
+	arts, err := s.AddArticles(ctx, []model.Article{art(1, "example.org", "La MiCA entre en vigueur", at)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Assign(ctx, arts[0].ID, ev.ID); err != nil {
+		t.Fatal(err)
+	}
 	clock := func() time.Time { return at }
 	ws, err := s.Watches()
 	if err != nil {
