@@ -298,6 +298,27 @@ func (s *Store) Events(ctx context.Context, q model.EventQuery) ([]model.Event, 
 		` ORDER BY score DESC, last_seen DESC LIMIT ?`, args...)
 }
 
+// CountEvents counts the events seen (last_seen) since then. It is not part of
+// model.Store: a status tool asks for it when the store has it.
+func (s *Store) CountEvents(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE last_seen >= ?`, ms(since)).Scan(&n)
+	return n, err
+}
+
+// EventsByID returns the events of these ids that exist, without centroids
+// nor articles, in no given order. It is not part of model.Store.
+func (s *Store) EventsByID(ctx context.Context, ids []int64) ([]model.Event, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	return s.queryEvents(ctx, false, `SELECT `+eventCols+` FROM events WHERE id IN (SELECT value FROM json_each(?))`, string(raw))
+}
+
 // Event returns one event (centroid included) and its articles, the earliest first.
 func (s *Store) Event(ctx context.Context, id int64) (model.Event, []model.Article, error) {
 	evs, err := s.queryEvents(ctx, true, `SELECT `+eventCols+`, centroid FROM events WHERE id = ?`, id)

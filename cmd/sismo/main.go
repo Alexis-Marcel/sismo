@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -40,6 +41,7 @@ type Config struct {
 	Sources     []string      // the sources to run; empty: all
 	FeedsFile   string        // JSON list of feeds replacing the default ones
 	Retention   time.Duration // how long news is kept
+	ServeOnly   bool          // serve the database as it is: no source read, no embedder
 }
 
 // Clusterer groups articles into events; Load reads the active events back
@@ -54,6 +56,7 @@ func main() {
 	addr := flag.String("addr", env("SISMO_ADDR", env("MCP_ADDR", ":8080")), "listen address for http")
 	db := flag.String("db", env("SISMO_DB", "./data/sismo.db"), "SQLite database file")
 	once := flag.Bool("once", false, "fetch every source once, print the top stories and exit")
+	serveOnly := flag.Bool("serve-only", envBool("SISMO_SERVE_ONLY"), "serve MCP on the database as it is, without reading the sources (snapshots, demos)")
 	flag.Parse()
 	log.SetOutput(os.Stderr)
 
@@ -61,6 +64,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	cfg.ServeOnly = *serveOnly
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg, *transport, *addr, *once, os.Stdout); err != nil {
@@ -77,6 +81,13 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 		return fmt.Errorf("store %s: %w", cfg.DB, err)
 	}
 	defer st.Close()
+	if cfg.ServeOnly {
+		if once {
+			return errors.New("-once and -serve-only: choose one")
+		}
+		log.Printf("sismo %s: serving %s as it is, no source read", version, cfg.DB)
+		return serve(ctx, transport, addr, mcpserver.New(mcpserver.Options{Store: st, Version: version}))
+	}
 	if cfg.EmbedURL == "" {
 		log.Printf("warning: no SISMO_EMBED_URL, the hash embedder only groups near-identical headlines in one language")
 	}
@@ -113,6 +124,11 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 	ran := make(chan struct{})
 	go func() { eng.Run(ctx); close(ran) }()
 	defer func() { cancel(); <-ran }() // the engine stops before the store closes
+	return serve(ctx, transport, addr, srv)
+}
+
+// serve runs the MCP server on the transport until ctx ends.
+func serve(ctx context.Context, transport, addr string, srv *mcpserver.Server) error {
 	switch transport {
 	case "stdio":
 		if err := srv.MCP().Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
@@ -272,6 +288,15 @@ func auth(token string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// envBool reads a yes/no variable: 1, true, yes or on mean yes.
+func envBool(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(k))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func env(k, def string) string {

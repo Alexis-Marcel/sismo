@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -183,4 +184,28 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+// -serve-only serves the database as it is: no source, embedder or clusterer.
+func TestServeOnly(t *testing.T) {
+	st := wireFakes(t)
+	newSources = func(Config) []model.Source { t.Error("sources made"); return nil }
+	newEmbedder = func(Config) model.Embedder { t.Error("embedder made"); return fakeEmbedder{} }
+	newClusterer = func(model.Store, model.Embedder) Clusterer { t.Error("clusterer made"); return fakeClusterer{st} }
+	cfg := Config{DB: filepath.Join(t.TempDir(), "sismo.db"), ServeOnly: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := run(ctx, cfg, "http", "127.0.0.1:0", false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !st.closed {
+		t.Fatal("store left open")
+	}
+	if err := run(context.Background(), cfg, "http", "127.0.0.1:0", true, io.Discard); err == nil {
+		t.Fatal("-once with -serve-only accepted")
+	}
+	t.Setenv("SISMO_SERVE_ONLY", "yes")
+	if !envBool("SISMO_SERVE_ONLY") {
+		t.Fatal("SISMO_SERVE_ONLY=yes not read")
+	}
 }

@@ -153,6 +153,16 @@ func (c *client) call(name string, args map[string]any, out any) string {
 	return ""
 }
 
+// raw calls a tool and returns its JSON text.
+func (c *client) raw(name string, args map[string]any) string {
+	c.t.Helper()
+	res, err := c.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil || res.IsError {
+		c.t.Fatalf("%s: %v %+v", name, err, res)
+	}
+	return res.Content[0].(*mcp.TextContent).Text
+}
+
 func TestTools(t *testing.T) {
 	_, c := connect(t, world(), nil)
 	res, err := c.cs.ListTools(context.Background(), nil)
@@ -162,9 +172,14 @@ func TestTools(t *testing.T) {
 	var names []string
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
-		if tl.OutputSchema == nil || len(tl.Description) < 80 || !tl.Annotations.ReadOnlyHint {
-			t.Errorf("tool %s: output schema, description and read-only hint wanted", tl.Name)
+		if len(tl.Description) < 80 || !tl.Annotations.ReadOnlyHint {
+			t.Errorf("tool %s: description and read-only hint wanted", tl.Name)
 		}
+	}
+	// No output schemas: they doubled tools/list for a model that reads the
+	// description.
+	if raw, _ := json.Marshal(res); len(raw) > 9000 {
+		t.Errorf("tools/list is %d bytes", len(raw))
 	}
 	slices.Sort(names)
 	if want := []string{"world_compare", "world_event", "world_events", "world_live", "world_search", "world_status"}; !slices.Equal(names, want) {
@@ -175,23 +190,50 @@ func TestTools(t *testing.T) {
 	}
 }
 
+type briefsOut struct {
+	Since  string       `json:"since"`
+	Events []eventBrief `json:"events"`
+}
+
+type detailsOut struct {
+	Events []eventOut `json:"events"`
+}
+
 func TestWorldEvents(t *testing.T) {
 	st := world()
 	_, c := connect(t, st, nil)
-	var out eventsOut
+	var out briefsOut
 	if e := c.call("world_events", nil, &out); e != "" {
 		t.Fatal(e)
 	}
 	if len(out.Events) != 2 || out.Events[0].ID != 1 || out.Events[1].ID != 2 || out.Since != "2026-03-09T12:00:00Z" {
 		t.Fatalf("events %+v", out)
 	}
+	// Short shape: counts, the most covering countries, one headline.
+	b := out.Events[0]
+	if b.Countries != 3 || !slices.Equal(b.TopCountries, []string{"FR", "DE", "US"}) || b.Headline == nil ||
+		b.Headline.URL == "" || b.Headline.Published == "" {
+		t.Fatalf("brief %+v", b)
+	}
+	raw := c.raw("world_events", nil)
+	for _, field := range []string{`"langs"`, `"headlines"`, `"velocity"`, `"summary"`} {
+		if strings.Contains(raw, field) {
+			t.Errorf("short shape shows %s: %s", field, raw)
+		}
+	}
+
+	var full detailsOut
+	if e := c.call("world_events", map[string]any{"detail": true}, &full); e != "" {
+		t.Fatal(e)
+	}
 	// Three headlines from three countries, the newest of each first.
 	var countries []string
-	for _, h := range out.Events[0].Headlines {
+	for _, h := range full.Events[0].Headlines {
 		countries = append(countries, h.Country)
 	}
-	if !slices.Equal(countries, []string{"FR", "DE", "US"}) || out.Events[0].Headlines[0].URL == "" || out.Events[0].Headlines[0].Summary != "" {
-		t.Fatalf("headlines %+v", out.Events[0].Headlines)
+	if !slices.Equal(countries, []string{"FR", "DE", "US"}) || full.Events[0].Headlines[0].URL == "" || full.Events[0].Headlines[0].Summary != "" ||
+		!slices.Equal(full.Events[0].Langs, []string{"de", "en", "fr"}) {
+		t.Fatalf("detail %+v", full.Events[0])
 	}
 
 	if e := c.call("world_events", map[string]any{"since": "3d", "topic": "Economy", "country": "fr", "rising": false, "limit": 500}, &out); e != "" {
@@ -319,7 +361,7 @@ func TestRisingSubscription(t *testing.T) {
 	if err := json.Unmarshal([]byte(res.Contents[0].Text), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Events) != 1 || doc.Events[0].ID != 2 || !slices.Equal(doc.JustRose, []int64{2}) || doc.LastRisen == "" || len(doc.Events[0].Headlines) != 2 {
+	if len(doc.Events) != 1 || doc.Events[0].ID != 2 || !slices.Equal(doc.JustRose, []int64{2}) || doc.LastRisen == "" || doc.Events[0].Headline == nil {
 		t.Fatalf("rising %+v", doc)
 	}
 
@@ -327,7 +369,7 @@ func TestRisingSubscription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var today eventsOut
+	var today briefsOut
 	if err := json.Unmarshal([]byte(res.Contents[0].Text), &today); err != nil || len(today.Events) != 2 {
 		t.Fatalf("today %v %+v", err, today)
 	}

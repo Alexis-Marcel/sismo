@@ -383,3 +383,37 @@ func TestBigBatch(t *testing.T) {
 		t.Errorf("too slow: %v", took)
 	}
 }
+
+func TestCountEventsAndEventsByID(t *testing.T) {
+	s, _ := open(t)
+	now := time.Now()
+	var ids []int64
+	for i, seen := range []time.Time{now, now.Add(-time.Hour), now.Add(-48 * time.Hour)} {
+		e := model.Event{Title: fmt.Sprintf("event %d", i), Topic: "tech", FirstSeen: seen, LastSeen: seen, Sources: i + 1}
+		if err := s.SaveEvent(ctx, &e); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, e.ID)
+	}
+	n, err := s.CountEvents(ctx, now.Add(-24*time.Hour))
+	if err != nil || n != 2 {
+		t.Fatalf("count = %d, %v; want 2", n, err)
+	}
+	evs, err := s.EventsByID(ctx, []int64{ids[0], ids[2], 9999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]int{}
+	for _, e := range evs {
+		got[e.ID] = e.Sources
+		if e.Centroid != nil {
+			t.Error("centroid returned")
+		}
+	}
+	if len(got) != 2 || got[ids[0]] != 1 || got[ids[2]] != 3 {
+		t.Fatalf("events by id = %v", got)
+	}
+	if evs, err := s.EventsByID(ctx, nil); err != nil || evs != nil {
+		t.Fatalf("no ids: %v, %v", evs, err)
+	}
+}
