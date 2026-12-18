@@ -90,10 +90,10 @@ minutes (a read of SQLite, no model).
 
 Over HTTP, sismo also serves its own page at `/`: a world map with each story of the last 24 hours on
 the country it is about, sized by its score (rising ones in amber), the top stories with a topic
-filter and each story's headlines by outlet country, and a seismograph strip of the articles
-published per 15 minutes. It refreshes every minute. With `MCP_TOKEN` set, open `/?token=<token>`
+filter and each story's headlines by outlet country (with the live channel showing it, when one
+does), the long-running stories, and a seismograph strip of the articles published per 15 minutes. It refreshes every minute. With `MCP_TOKEN` set, open `/?token=<token>`
 once: the token becomes a cookie and leaves the address. Its JSON is at `/api/events`,
-`/api/event/{id}` and `/api/activity`.
+`/api/event/{id}`, `/api/activity`, `/api/stories`, `/api/story/{id}` and `/api/live/{id}`.
 
 ## Configuration
 
