@@ -10,7 +10,10 @@
 # - Ollama with paraphrase-multilingual (278M parameters, about 560 MB on disk), wrapped as
 #   the model sismo-embed with its threads capped (SISMO_EMBED_THREADS, default 4): on a
 #   CPU-only Ollama using every core of a busy machine, embedding slows tenfold. About 1 GB
-#   of RAM while it embeds; tens of headlines a second on 4 cores; no GPU needed.
+#   of RAM while it embeds; tens of headlines a second on 4 cores with AVX2; no GPU needed.
+#   A CPU without AVX2 (Celeron/Pentium N-series, many NAS) embeds under 1 headline a second,
+#   far short of GDELT (about 4.5 a second): there, use an API or another machine's Ollama
+#   (docs/embedding-hardware.md). Check: grep -o -w avx2 /proc/cpuinfo | sort -u
 #   bge-m3 is not recommended: on short headlines it merges distinct stories.
 # - sismo: about 100-200 MB of RAM, one core at most during a pass; the database grows to a
 #   few hundred MB with the default retention.
