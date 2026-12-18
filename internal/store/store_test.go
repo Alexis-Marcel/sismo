@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -457,5 +459,42 @@ func TestActivity(t *testing.T) {
 	}
 	if _, err := s.Activity(ctx, since, 0, 4); err == nil {
 		t.Fatal("zero step accepted")
+	}
+}
+
+func TestCompactAfterPrune(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "s.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := time.Now().Add(-72 * time.Hour)
+	var arts []model.Article
+	for i := range 2000 {
+		arts = append(arts, model.Article{URL: fmt.Sprintf("https://example.org/%d", i),
+			Title:  fmt.Sprintf("headline number %d %s", i, strings.Repeat("words ", 40)),
+			Source: "example.org", Published: old, Fetched: old})
+	}
+	if _, err := s.AddArticles(ctx, arts); err != nil {
+		t.Fatal(err)
+	}
+	if vac, err := s.Compact(ctx); err != nil || vac { // checkpoint only: nothing is free yet
+		t.Fatalf("first Compact = %v, %v; want a checkpoint only", vac, err)
+	}
+	before, _ := os.Stat(path)
+	if err := s.Prune(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(path)
+	if after.Size() >= before.Size() {
+		t.Fatalf("file did not shrink: %d -> %d bytes", before.Size(), after.Size())
+	}
+	if wal, err := os.Stat(path + "-wal"); err == nil && wal.Size() != 0 {
+		t.Fatalf("WAL not truncated: %d bytes", wal.Size())
+	}
+	if again, err := s.Compact(ctx); err != nil || again {
+		t.Fatalf("second Compact = %v, %v; want no rewrite", again, err)
 	}
 }
