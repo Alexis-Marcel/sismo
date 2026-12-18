@@ -138,7 +138,7 @@ func (it wikiItem) article(day, now time.Time) model.Article {
 		Lang:      "en",
 		Origin:    "wiki",
 		Topics:    topics,
-		Published: day,
+		Published: seenAt(day, now),
 		Fetched:   now,
 	}
 }
@@ -230,4 +230,16 @@ func splitCitation(li string) (text, link string) {
 		return li[:loc[0]], u
 	}
 	return li, ""
+}
+
+// seenAt dates an item: the page only gives its day, so an item of today's
+// page is dated when sismo first sees it (the store keeps the first copy), and
+// an item of an older page at the end of its day; never midnight, which would
+// make today's news look hours old.
+func seenAt(day, now time.Time) time.Time {
+	end := day.Add(24*time.Hour - time.Second)
+	if now.Before(end) {
+		return now
+	}
+	return end
 }

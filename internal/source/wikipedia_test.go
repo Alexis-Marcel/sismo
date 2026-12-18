@@ -90,3 +90,14 @@ func TestLeafItems(t *testing.T) {
 		t.Errorf("leaf items %q", got)
 	}
 }
+
+func TestWikiSeenAt(t *testing.T) {
+	day := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	now := day.Add(14 * time.Hour)
+	if got := seenAt(day, now); !got.Equal(now) {
+		t.Fatalf("today: %v", got)
+	}
+	if got := seenAt(day.AddDate(0, 0, -1), now); !got.Equal(day.Add(-time.Second)) {
+		t.Fatalf("yesterday: %v", got)
+	}
+}
