@@ -69,7 +69,8 @@ const TEXT = {
     tabFeed: "Mon fil", myCountry: "Mon pays", withNeighbors: "et pays voisins", interests: "Mes intérêts",
     addInterest: "ajouter un intérêt…", removeInterest: (k) => `Retirer ${k}`, suggest: "Idées",
     suggestions: ["tech", "écologie", "mécanique", "maths", "Formula 1", "espace", "santé", "économie"],
-    secWorld: "Le monde", secNeighbors: "Pays voisins", feedNone: "Rien pour l'instant dans cette rubrique.",
+    secWorld: "Le monde", secNeighbors: "Pays voisins",
+    whyLocal: (n, c) => `${n} médias de ${c} en parlent`, whyNear: (n) => `${n} médias des pays voisins en parlent`, whyInterest: (i) => `pour : ${i}`, feedNone: "Rien pour l'instant dans cette rubrique.",
     feedSoon: "Mon fil n'est pas encore disponible sur ce serveur.", feedLoading: "chargement…",
     feedFail: "Mon fil n'a pas pu être chargé, nouvelle tentative à la prochaine mise à jour.",
     profile: "Profil", localProfile: "Réglages de ce navigateur", newProfile: "+ Nouveau profil",
@@ -114,7 +115,8 @@ const TEXT = {
     tabFeed: "My feed", myCountry: "My country", withNeighbors: "and neighbours", interests: "My interests",
     addInterest: "add an interest…", removeInterest: (k) => `Remove ${k}`, suggest: "Ideas",
     suggestions: ["tech", "ecology", "engineering", "maths", "Formula 1", "space", "health", "economy"],
-    secWorld: "The world", secNeighbors: "Neighbouring countries", feedNone: "Nothing in this section yet.",
+    secWorld: "The world", secNeighbors: "Neighbouring countries",
+    whyLocal: (n, c) => `${n} outlets from ${c} cover it`, whyNear: (n) => `${n} outlets from neighbouring countries cover it`, whyInterest: (i) => `for: ${i}`, feedNone: "Nothing in this section yet.",
     feedSoon: "My feed is not available on this server yet.", feedLoading: "loading…",
     feedFail: "My feed could not be loaded, trying again at the next update.",
     profile: "Profile", localProfile: "This browser's settings", newProfile: "+ New profile",
@@ -795,6 +797,16 @@ function sectionTitle(sec) {
   }
 }
 
+// feedWhy says in the page's language why an event is in a section; the
+// world section needs none (its rows already show outlets and countries).
+function feedWhy(sec, e) {
+  const n = Number(e.local_sources) || 0;
+  if (sec.kind === "country" && n) return t("whyLocal", n, name(sec.code || ""));
+  if (sec.kind === "neighbors" && n) return t("whyNear", n);
+  if (sec.kind === "interest" && sec.interest) return t("whyInterest", sec.interest);
+  return "";
+}
+
 function drawFeed() {
   const box = $("feed");
   const msg = (k) => box.replaceChildren(el("p", { class: "empty" }, t(k)));
@@ -808,7 +820,7 @@ function drawFeed() {
     const evs = Array.isArray(sec.events) ? sec.events : [];
     return el("section", { class: "fsec" },
       el("h3", null, title, sub ? el("span", { title: sub }, sub) : null),
-      evs.length ? el("ol", { class: "list" }, evs.map((e, i) => row(e, i, typeof e.why === "string" ? e.why : "")))
+      evs.length ? el("ol", { class: "list" }, evs.map((e, i) => row(e, i, feedWhy(sec, e))))
         : el("p", { class: "none" }, t("feedNone")));
   }));
 }
