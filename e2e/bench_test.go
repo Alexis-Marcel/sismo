@@ -137,19 +137,33 @@ func BenchmarkClusterAdd(b *testing.B) {
 }
 
 // BenchmarkWorldEvents calls world_events over MCP on a store of 20,000
-// articles in 4,000 events.
+// articles in 4,000 events (written straight to the store: the clusterer's
+// speed is BenchmarkClusterAdd's business).
 func BenchmarkWorldEvents(b *testing.B) {
 	ctx := context.Background()
 	st := openStore(b)
 	now := time.Now()
-	cl := cluster.New(st, groupEmbedder{}, cluster.Options{})
+	const events = 4000
+	vecs, _ := groupEmbedder{}.Embed(ctx, []string{"centroid"})
+	evs := make([]model.Event, events)
+	for i := range evs {
+		evs[i] = model.Event{Title: fmt.Sprintf("story %d", i), Topic: model.Topics[i%len(model.Topics)],
+			FirstSeen: now.Add(-6 * time.Hour), LastSeen: now.Add(-time.Duration(i%600) * time.Minute),
+			Articles: 5, Sources: 5, Countries: []string{"DE", "FR", "US"}, Langs: []string{"en"},
+			Score: float64(i % 997), Velocity: 1, Rising: i%50 == 0, Centroid: vecs[0]}
+		if err := st.SaveEvent(ctx, &evs[i]); err != nil {
+			b.Fatal(err)
+		}
+	}
 	for i := range 4 {
-		fresh, err := st.AddArticles(ctx, articles("w"+strconv.Itoa(i), 5000, 4000, now))
+		fresh, err := st.AddArticles(ctx, articles("w"+strconv.Itoa(i), 5000, events, now))
 		if err != nil {
 			b.Fatal(err)
 		}
-		if _, _, err := cl.Add(ctx, fresh); err != nil {
-			b.Fatal(err)
+		for j, a := range fresh {
+			if err := st.Assign(ctx, a.ID, evs[j%events].ID); err != nil {
+				b.Fatal(err)
+			}
 		}
 	}
 	log.SetOutput(io.Discard) // one line per tool call
