@@ -238,12 +238,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// The web page's JSON, on the same store.
-	act, err := web.OpenActivity(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer act.Close()
-	h := web.Handler(web.Options{Store: s.st, Activity: act, Token: "secret"})
+	h := web.Handler(web.Options{Store: s.st, Activity: s.st, Token: "secret"})
 	var page struct {
 		Events []struct {
 			ID     int64 `json:"id"`
