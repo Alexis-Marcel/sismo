@@ -39,7 +39,7 @@ type Store struct {
 var _ model.Store = (*Store)(nil)
 
 // schemaVersion is stored in PRAGMA user_version; bump it with a migration.
-const schemaVersion = 1
+const schemaVersion = 2
 
 var migrations = []string{
 	// 0 -> 1
@@ -98,13 +98,28 @@ CREATE TRIGGER articles_au AFTER UPDATE OF title, summary ON articles BEGIN
 	INSERT INTO articles_fts(rowid, title, summary) VALUES (new.id, new.title, new.summary);
 END;
 `,
+	// 1 -> 2: indexes for the read paths (measured on a real day's database).
+	// events(score, last_seen) serves Events' ORDER BY without a sort;
+	// articles(published, country) covers Activity's distinct countries;
+	// articles(country, event_id, source) drives EventsByOutletCountry from
+	// the few local outlets; articles(event_id, published) orders an event's
+	// articles without a sort.
+	`
+CREATE INDEX events_score_seen ON events(score, last_seen);
+CREATE INDEX articles_published_country ON articles(published, country);
+CREATE INDEX articles_country_event ON articles(country, event_id, source);
+DROP INDEX articles_event;
+CREATE INDEX articles_event_published ON articles(event_id, published);
+ANALYZE;
+`,
 }
 
 // Open opens (creating it if needed) the database at path and brings its
 // schema up to date.
 func Open(path string) (*Store, error) {
 	q := url.Values{}
-	for _, p := range []string{"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
+	for _, p := range []string{"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)",
+		"cache_size(-32000)", "mmap_size(268435456)", "temp_store(MEMORY)"} {
 		q.Add("_pragma", p)
 	}
 	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
@@ -114,6 +129,11 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(8)
 	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Refresh the planner's statistics when they are stale (cheap when not).
+	if _, err := db.Exec(`PRAGMA optimize=0x10002`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -385,10 +405,10 @@ func ftsQuery(words string) string {
 }
 
 // Prune drops the events last seen before then, and the articles fetched
-// before then that no remaining event holds.
+// before then that no remaining event holds, then compacts the file.
 func (s *Store) Prune(ctx context.Context, before time.Time) error {
 	t := ms(before)
-	return s.writeTx(ctx, func(tx conn) error {
+	err := s.writeTx(ctx, func(tx conn) error {
 		// Storylines outlive events, but not the events merged into another:
 		// their entries go before the emptied events that mark them do.
 		var stories int
@@ -407,6 +427,38 @@ func (s *Store) Prune(ctx context.Context, before time.Time) error {
 			AND (event_id = 0 OR event_id NOT IN (SELECT id FROM events))`, t)
 		return err
 	})
+	if err != nil || s.batchOf(ctx) != nil {
+		return err // a batch's transaction is still open: nothing to compact
+	}
+	_, err = s.Compact(ctx)
+	return err
+}
+
+// Compact gives the space freed by deletes back: the file is rewritten
+// (VACUUM) once more than a quarter of its pages are free, and the WAL is
+// checkpointed and truncated in any case, so a long-running server's files
+// stay the size of what it keeps. It says whether the file was rewritten.
+// Prune calls it; it must not run inside a Batch.
+func (s *Store) Compact(ctx context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var pages, free int64
+	if err := s.db.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pages); err != nil {
+		return false, err
+	}
+	if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&free); err != nil {
+		return false, err
+	}
+	vacuum := pages > 0 && free*4 > pages
+	if vacuum {
+		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+			return false, fmt.Errorf("store: vacuum: %w", err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return vacuum, fmt.Errorf("store: checkpoint: %w", err)
+	}
+	return vacuum, nil
 }
 
 // Pulse is the world's activity since a time.

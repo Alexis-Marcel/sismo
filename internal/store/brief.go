@@ -36,8 +36,8 @@ func (s *Store) EventsByOutletCountry(ctx context.Context, countries []string, s
 		limit = 20
 	}
 	rows, err := s.read(ctx).QueryContext(ctx, `SELECT a.event_id, count(DISTINCT a.source) AS local FROM articles a
-		JOIN events e ON e.id = a.event_id
-		WHERE a.event_id > 0 AND e.last_seen >= ? AND a.country IN (SELECT value FROM json_each(?))
+		JOIN events e ON e.id = a.event_id -- "+" keeps the planner on the country index
+		WHERE +a.event_id > 0 AND e.last_seen >= ? AND a.country IN (SELECT value FROM json_each(?))
 		GROUP BY a.event_id ORDER BY local DESC, e.score DESC LIMIT ?`, ms(since), string(raw), limit)
 	if err != nil {
 		return nil, err
