@@ -23,7 +23,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{st: newFakeStore(), emb: newFakeEmbedder(), now: t0}
-	r.c = New(r.st, r.emb, Options{Threshold: 0.8, Now: func() time.Time { return r.now }})
+	r.c = New(r.st, r.emb, Options{Threshold: 0.8, MergeThreshold: 0.95, Now: func() time.Time { return r.now }})
 	return r
 }
 
@@ -315,5 +315,34 @@ func TestSyndicatedCopiesCountOnce(t *testing.T) {
 	}
 	if len(changed) != 1 || changed[0].Articles != 3 || changed[0].Sources != 1 {
 		t.Fatalf("got %+v, want one event of 3 articles and 1 source", changed)
+	}
+}
+
+// Two events whose centroids come close are one story: the younger is merged
+// into the older, its articles move, and it is left empty and inactive.
+func TestMergeSplitStory(t *testing.T) {
+	r := newRig(t)
+	r.c = New(r.st, r.emb, Options{Threshold: 0.8, MergeThreshold: 0.84, Now: func() time.Time { return r.now }})
+	a := r.art("a", []float32{1, 0}, "one.example.org", "GR", "el", t0)
+	b := r.art("b", []float32{0.85, 0.5268}, "two.example.org", "GR", "el", t0.Add(time.Minute))
+	changed, _ := r.add(t, a, b)
+	ea, eb := r.eventOf(t, "a"), r.eventOf(t, "b")
+	if ea != eb {
+		t.Fatalf("a in %d, b in %d: not merged", ea, eb)
+	}
+	var emptied bool
+	for _, e := range changed {
+		if e.ID != ea && e.Articles == 0 && e.Score == 0 {
+			emptied = true
+		}
+	}
+	if !emptied {
+		t.Fatalf("the absorbed event was not saved empty: %+v", changed)
+	}
+	if e := r.st.events[ea]; e.Articles != 2 || e.Sources != 2 {
+		t.Fatalf("kept event %+v", e)
+	}
+	if len(r.c.events) != 1 {
+		t.Fatalf("%d active events, want 1", len(r.c.events))
 	}
 }

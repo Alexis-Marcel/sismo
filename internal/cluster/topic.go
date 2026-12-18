@@ -58,13 +58,41 @@ func (c *Clusterer) loadProtos(ctx context.Context) error {
 	return nil
 }
 
-// topic picks the event's topic: the topic most hinted by its articles' sources
-// when any hint was given (ties go to the one closest to the centroid), else
-// the prototype closest to the centroid.
+// centreProtos centres the prototypes with the English mean (the
+// descriptions are English), as the articles are with theirs.
+func (c *Clusterer) centreProtos() {
+	c.cprotos = make(map[string][]float32, len(c.protos))
+	for t, p := range c.protos {
+		c.cprotos[t] = c.space.center(p, "en")
+	}
+}
+
+// nearestTopic is the topic whose prototype is the closest to a (centred)
+// article vector.
+func (c *Clusterer) nearestTopic(v []float32) string {
+	best, bestSim := "other", -2.0
+	for _, t := range model.Topics {
+		if p, ok := c.cprotos[t]; ok {
+			if sim := embed.Cosine(p, v); sim > bestSim {
+				best, bestSim = t, sim
+			}
+		}
+	}
+	return best
+}
+
+// topic picks the event's topic: the topic most hinted by its articles'
+// sources when any hint was given, else the topic most of its articles are
+// closest to. Ties go to the prototype closest to the centroid (the only
+// guide for an event reloaded without its vectors).
 func (c *Clusterer) topic(s *state) string {
+	counts := s.hints
+	if len(counts) == 0 {
+		counts = s.votes
+	}
 	var cands []string
 	most := 0
-	for t, n := range s.hints {
+	for t, n := range counts {
 		switch {
 		case n > most:
 			most, cands = n, []string{t}
@@ -81,11 +109,11 @@ func (c *Clusterer) topic(s *state) string {
 	slices.Sort(cands)
 	best, bestSim := "other", -2.0
 	for _, t := range cands {
-		p, ok := c.protos[t]
+		p, ok := c.cprotos[t]
 		if !ok {
 			continue
 		}
-		if sim := embed.Cosine(c.space.center(p, "en"), s.ev.Centroid); sim > bestSim {
+		if sim := embed.Cosine(p, s.ev.Centroid); sim > bestSim {
 			best, bestSim = t, sim
 		}
 	}

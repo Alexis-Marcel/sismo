@@ -46,17 +46,34 @@ func ThresholdFor(embedderName string) float64 {
 
 // Options tune the clusterer. Zero values take the defaults.
 type Options struct {
-	Threshold     float64          // cosine to join an event (ThresholdFor the embedder)
-	Window        time.Duration    // an event not seen for this long leaves memory (48h)
-	HalfLife      time.Duration    // score halves when an event is not seen for this long (12h)
-	RisingSources int              // distinct outlets in the last hour to be rising (5)
-	RisingFactor  float64          // and this times the previous hours' rate (3)
-	Now           func() time.Time // clock, for tests (time.Now)
+	Threshold      float64          // cosine to join an event (ThresholdFor the embedder)
+	Window         time.Duration    // an event not seen for this long leaves memory (48h)
+	HalfLife       time.Duration    // score halves when an event is not seen for this long (12h)
+	MergeThreshold float64          // centroid cosine from which two events are merged (DefaultMergeThreshold)
+	SeedSlack      float64          // an article may be this much less similar to the seed than Threshold (0.05)
+	SameLangBar    float64          // and must be this much more when in the seed's language (0.1)
+	RisingSources  int              // distinct outlets in the last hour to be rising (5)
+	RisingFactor   float64          // and this times the previous hours' rate (3)
+	Now            func() time.Time // clock, for tests (time.Now)
+	// MeansPath is a file keeping the running means vectors are centred
+	// with, read by Load and written after each Add; "" keeps them in
+	// memory only (a restart then compares raw vectors with the reloaded,
+	// centred centroids until enough articles arrived).
+	MeansPath string
 }
 
 func (o *Options) defaults(emb model.Embedder) {
 	if o.Threshold <= 0 {
 		o.Threshold = ThresholdFor(emb.Name())
+	}
+	if o.MergeThreshold <= 0 {
+		o.MergeThreshold = DefaultMergeThreshold
+	}
+	if o.SeedSlack <= 0 {
+		o.SeedSlack = seedSlack
+	}
+	if o.SameLangBar <= 0 {
+		o.SameLangBar = sameLangBar
 	}
 	if o.Window <= 0 {
 		o.Window = 48 * time.Hour
@@ -84,6 +101,7 @@ type Clusterer struct {
 	mu      sync.Mutex
 	events  map[int64]*state
 	protos  map[string][]float32 // topic prototypes, embedded once
+	cprotos map[string][]float32 // the prototypes centred like the articles
 	affixes affixes              // outlets' title frames, stripped before embedding
 	space   space                // the means removed from vectors before comparing them
 }
@@ -100,6 +118,7 @@ type state struct {
 	langs     map[string]bool
 	places    map[string]int
 	hints     map[string]int // topic hints of the articles
+	votes     map[string]int // the topic prototype nearest to each article
 	arrivals  []arrival      // within the window, for velocity and rising
 	titles    []candidate    // headline candidates
 }
@@ -130,6 +149,11 @@ func (c *Clusterer) Load(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.opts.MeansPath != "" {
+		if err := c.space.load(c.opts.MeansPath); err != nil {
+			return fmt.Errorf("cluster: load means: %w", err)
+		}
+	}
 	for _, e := range evs {
 		ev, arts, err := c.st.Event(ctx, e.ID)
 		if err != nil {
@@ -156,7 +180,7 @@ func (c *Clusterer) Load(ctx context.Context) error {
 func newState(ev model.Event) *state {
 	return &state{ev: ev, sum: make([]float64, len(ev.Centroid)),
 		sources: map[string]bool{}, copies: map[string]string{}, countries: map[string]bool{}, langs: map[string]bool{},
-		places: map[string]int{}, hints: map[string]int{}}
+		places: map[string]int{}, hints: map[string]int{}, votes: map[string]int{}}
 }
 
 // note records an article's outlet, country, language, places, hints and
@@ -280,6 +304,12 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 		c.space.add(vecs[i], strings.ToLower(arts[i].Lang))
 	}
 	c.space.update()
+	if c.opts.MeansPath != "" {
+		if err := c.space.save(c.opts.MeansPath); err != nil {
+			return nil, nil, fmt.Errorf("cluster: save means: %w", err)
+		}
+	}
+	c.centreProtos()
 	for i, v := range vecs {
 		generic[i] = c.space.generic(v)
 		vecs[i] = c.space.center(v, strings.ToLower(arts[i].Lang))
@@ -309,11 +339,19 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 			s.join(a, v, now, c.opts.Window)
 		}
 		touched[s.ev.ID] = s
+		s.votes[c.nearestTopic(v)]++
 		if a.ID != 0 {
 			if err := c.st.Assign(ctx, a.ID, s.ev.ID); err != nil {
 				return nil, nil, fmt.Errorf("cluster: assign: %w", err)
 			}
 		}
+	}
+	gone, err := c.mergeTouched(ctx, touched)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range gone {
+		changed = append(changed, s.snapshot())
 	}
 	ids := make([]int64, 0, len(touched))
 	for id := range touched {
@@ -393,9 +431,9 @@ func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 			// Multilingual models score two headlines of one language higher
 			// than their meaning alone would: unrelated local news of one
 			// language would gather. Within a language the bar is higher.
-			bar := c.opts.Threshold - seedSlack
+			bar := c.opts.Threshold - c.opts.SeedSlack
 			if lang != "" && lang == s.seedLang {
-				bar = c.opts.Threshold + sameLangBar
+				bar = c.opts.Threshold + c.opts.SameLangBar
 			}
 			if s.seed != nil && embed.Cosine(v, s.seed) < bar {
 				continue
@@ -457,7 +495,12 @@ func (c *Clusterer) refresh(s *state, now time.Time) {
 	e.Langs = sortedKeys(s.langs)
 	e.Places = byCount(s.places)
 	s.pickTitle(c.opts.Threshold)
-	e.Topic = c.topic(s)
+	if c.protos != nil { // else keep the topic it was saved with
+		if c.cprotos == nil {
+			c.centreProtos()
+		}
+		e.Topic = c.topic(s)
+	}
 
 	hour := now.Add(-time.Hour)
 	var lastHour int
