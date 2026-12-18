@@ -15,8 +15,11 @@
 //	GET /api/story/{id} one storyline and its timeline, by day
 //	GET /api/live/{id}  the live TV channels to watch an event on, checked on demand
 //
+//	GET /robots.txt     crawlers welcome, or none (NoRobots)
+//
 // When a token is set, every request needs it: as a bearer header, or as the
 // cookie GET /?token=... sets once (then the page redirects to a clean URL).
+// In public mode (Public) no request does: see public.go.
 package web
 
 import (
@@ -63,6 +66,12 @@ type Options struct {
 	Live     *live.Checker // nil: a checker of YouTube itself
 	Token    string        // "" serves everyone
 	Now      func() time.Time
+	// Public serves the page and GET /api/* without the token, rate-limited
+	// and cacheable (public.go); handlers must then leave out what is not
+	// headlines and links, such as articles' summaries.
+	Public     bool
+	TrustProxy bool // take the client's address from CF-Connecting-IP / X-Forwarded-For
+	NoRobots   bool // /robots.txt disallows every crawler
 }
 
 // Handler serves the page on / and its JSON under /api/.
@@ -85,7 +94,14 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /api/stories", o.stories)
 	mux.HandleFunc("GET /api/story/{id}", o.story)
 	mux.HandleFunc("GET /api/live/{id}", o.liveFor)
-	return secure(o.auth(mux))
+	guard := o.auth
+	if o.Public {
+		guard = o.public
+	}
+	top := http.NewServeMux()
+	top.HandleFunc("GET /robots.txt", robots(o.NoRobots))
+	top.Handle("/", guard(mux))
+	return secure(top)
 }
 
 // CSP is the page's Content-Security-Policy: its own scripts, styles and
@@ -247,7 +263,9 @@ func (o Options) activity(w http.ResponseWriter, r *http.Request) {
 
 func send(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
+	if w.Header().Get("Cache-Control") == "" { // public mode sets its own
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	json.NewEncoder(w).Encode(v)
 }
 

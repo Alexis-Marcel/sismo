@@ -1,0 +1,36 @@
+# A public, read-only sismo page behind Cloudflare Tunnel (docs/public.md), on top of
+# compose.yaml:
+#
+#   (umask 077; printf %s '<the tunnel token>' > tunnel_token)
+#   docker compose -f compose.yaml -f compose.public.yaml up -d
+#
+# The page and GET /api/* open to all, rate-limited per visitor; /mcp keeps MCP_TOKEN.
+# No port is published: the tunnel connects out, and is the only way in from outside.
+
+services:
+  sismo:
+    environment:
+      SISMO_PUBLIC: "1"
+      # The tunnel sets CF-Connecting-IP: trust it only because sismo is unreachable otherwise.
+      SISMO_TRUST_PROXY: "1"
+      SISMO_ROBOTS: ${SISMO_ROBOTS:-allow}
+    # Drop the port compose.yaml publishes (!reset: Docker Compose 2.24 or later). Eriphe on another machine of the LAN: publish
+    # "127.0.0.1:8080:8080" here instead, or call it through the tunnel with the token.
+    ports: !reset []
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [sismo]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
+    secrets:
+      - tunnel_token
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+secrets:
+  tunnel_token:
+    file: ${TUNNEL_TOKEN_PATH:-./tunnel_token}
