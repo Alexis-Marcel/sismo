@@ -111,6 +111,15 @@ from the outside world, and should one reach the page as HTML, the browser runs 
 Its JSON is at `/api/events`, `/api/event/{id}`, `/api/activity`, `/api/stories`,
 `/api/story/{id}` and `/api/live/{id}`.
 
+### A public page
+
+`SISMO_PUBLIC=1` (`-public`) opens the page and its `GET /api/*` routes to anyone, read-only and
+without the token, while `/mcp`, writes and profiles keep it (sismo refuses to start public
+without `MCP_TOKEN`). Each address gets 60 API requests a minute (6 for the live check), answers are
+cacheable for a CDN, and summaries never leave: headlines and links only. Put it behind a tunnel
+(Cloudflare Tunnel) rather than an open port: see [docs/public.md](docs/public.md) and
+[deploy/compose.public.yaml](deploy/compose.public.yaml).
+
 ## Configuration
 
 | Env / flag | Default | |
@@ -128,6 +137,9 @@ Its JSON is at `/api/events`, `/api/event/{id}`, `/api/activity`, `/api/stories`
 | `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins). Without one, sismo warns that anyone who reaches it can use it, and `/mcp` keeps the MCP SDK's guard against DNS rebinding (a request reaching it on a loopback address must name `localhost` as its host), so a web page cannot reach a local sismo; with one, the token is the guard |
 | `SISMO_RETENTION` | `14d` | how long news is kept: days (`14d`) or a duration (`72h`) |
 | `-once` | | fetch every source once, print the top stories and exit: to try a configuration |
+| `SISMO_PUBLIC`, `-public` | | the page and `GET /api/*` open to all, read-only and rate-limited; `/mcp` keeps the token ([docs/public.md](docs/public.md)) |
+| `SISMO_TRUST_PROXY` | | behind a proxy (Cloudflare Tunnel), take the client's address from `CF-Connecting-IP` or `X-Forwarded-For` for the rate limits; never set it with sismo reachable directly |
+| `SISMO_ROBOTS` | `allow` | `deny`: `/robots.txt` disallows every crawler |
 | `SISMO_SERVE_ONLY`, `-serve-only` | | serve MCP on the database as it is, reading no source and needing no model: a snapshot, a demo |
 
 Where a row has a variable and a flag, the flag wins. Changing the embedding model makes the
