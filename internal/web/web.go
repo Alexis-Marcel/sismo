@@ -85,7 +85,26 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /api/stories", o.stories)
 	mux.HandleFunc("GET /api/story/{id}", o.story)
 	mux.HandleFunc("GET /api/live/{id}", o.liveFor)
-	return o.auth(mux)
+	return secure(o.auth(mux))
+}
+
+// CSP is the page's Content-Security-Policy: its own scripts, styles and
+// JSON only, no inline code, and YouTube's embeds as the only frames. Every
+// headline comes from the outside world: should one ever reach the page as
+// HTML, the browser still runs nothing.
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+	"connect-src 'self'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; " +
+	"base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
+// secure sets the security headers on every response.
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", CSP)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // eventJSON is an event as the page shows it.
@@ -222,7 +241,7 @@ func (o Options) activity(w http.ResponseWriter, r *http.Request) {
 }
 
 func send(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
 }
