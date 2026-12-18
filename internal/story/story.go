@@ -105,30 +105,56 @@ func Aggregate(l *Line, es []Entry) {
 	}
 }
 
-// Daily is a storyline's activity: the outlets of its events by the UTC day
-// they were first seen, over the n days ending today, the oldest first.
-func Daily(es []Entry, now time.Time, n int) []int {
-	out := make([]int, n)
-	today := now.UTC().Truncate(Day)
-	for _, e := range es {
-		d := int(today.Sub(e.FirstSeen.UTC().Truncate(Day)) / Day)
-		if d >= 0 && d < n {
-			out[n-1-d] += e.Sources
+// share is the part of an entry's outlets that falls in [from, to): its
+// outlets are spread evenly over its life, FirstSeen to LastSeen (now at
+// most), since an event keeps gaining outlets while it lives.
+func share(e Entry, now, from, to time.Time) float64 {
+	start, end := e.FirstSeen, e.LastSeen
+	if end.After(now) {
+		end = now
+	}
+	if !end.After(start) {
+		if !start.Before(from) && start.Before(to) {
+			return float64(e.Sources)
 		}
+		return 0
+	}
+	lo, hi := start, end
+	if from.After(lo) {
+		lo = from
+	}
+	if to.Before(hi) {
+		hi = to
+	}
+	if !hi.After(lo) {
+		return 0
+	}
+	return float64(e.Sources) * float64(hi.Sub(lo)) / float64(end.Sub(start))
+}
+
+// Daily is a storyline's activity: its outlets by UTC day over the n days
+// ending today, the oldest first.
+func Daily(es []Entry, now time.Time, n int) []int {
+	today := now.UTC().Truncate(Day)
+	out := make([]int, n)
+	for i := range n {
+		from := today.Add(-time.Duration(n-1-i) * Day)
+		var f float64
+		for _, e := range es {
+			f += share(e, now, from, from.Add(Day))
+		}
+		out[i] = int(math.Round(f))
 	}
 	return out
 }
 
-// Window sums the outlets of the events first seen in (now-to, now-from].
-func Window(es []Entry, now time.Time, from, to time.Duration) int {
-	n := 0
+// Window sums the outlets that fall in (now-to, now-from].
+func Window(es []Entry, now time.Time, from, to time.Duration) float64 {
+	var f float64
 	for _, e := range es {
-		age := now.Sub(e.FirstSeen)
-		if age >= from && age < to {
-			n += e.Sources
-		}
+		f += share(e, now, now.Add(-to), now.Add(-from).Add(time.Nanosecond))
 	}
-	return n
+	return f
 }
 
 // Trends a storyline may have.
@@ -146,8 +172,11 @@ func Trend(l Line, es []Entry, now time.Time) string {
 	if now.Sub(l.FirstSeen) < 36*time.Hour {
 		return New
 	}
-	last := float64(Window(es, now, 0, Day))
-	base := float64(Window(es, now, Day, 3*Day)) / 2
+	last := Window(es, now, 0, Day)
+	// The daily mean of the two days before, or of the part of them the
+	// story lived.
+	days := min(2, max(0.5, (now.Sub(l.FirstSeen)-Day).Hours()/24))
+	base := Window(es, now, Day, 3*Day) / days
 	switch {
 	case last >= 1.5*base && last >= 3:
 		return Rising
@@ -160,12 +189,12 @@ func Trend(l Line, es []Entry, now time.Time) string {
 // Activity ranks storylines: the outlets of the last day, plus half those of
 // the day before.
 func Activity(es []Entry, now time.Time) float64 {
-	return float64(Window(es, now, 0, Day)) + float64(Window(es, now, Day, 2*Day))/2
+	return Window(es, now, 0, Day) + Window(es, now, Day, 2*Day)/2
 }
 
-// DayOf is the day of the story: 1 on the day it started.
+// DayOf is the day of the story in UTC calendar days: 1 on the day it started.
 func DayOf(l Line, now time.Time) int {
-	return int(now.Sub(l.FirstSeen)/Day) + 1
+	return int(now.UTC().Truncate(Day).Sub(l.FirstSeen.UTC().Truncate(Day))/Day) + 1
 }
 
 // --- vectors ---

@@ -262,3 +262,27 @@ func TestDailyTrendActivity(t *testing.T) {
 		t.Fatalf("day %d", DayOf(l, now))
 	}
 }
+
+// A long-lived event's outlets spread over its life: still growing, its
+// storyline is not fading.
+func TestSpread(t *testing.T) {
+	now := time.Date(2026, 3, 10, 8, 0, 0, 0, time.UTC)
+	e := Entry{FirstSeen: now.Add(-48 * time.Hour), LastSeen: now, Sources: 48}
+	if got := Window([]Entry{e}, now, 0, Day); got != 24 {
+		t.Fatalf("last 24h %v", got)
+	}
+	if got := Trend(Line{FirstSeen: e.FirstSeen}, []Entry{e}, now); got != Steady {
+		t.Fatalf("trend %s", got)
+	}
+	if got := Daily([]Entry{e}, now, 3); !slices.Equal(got, []int{16, 24, 8}) {
+		t.Fatalf("daily %v", got)
+	}
+	// Seen until later than now: counted up to now only.
+	e.LastSeen = now.Add(48 * time.Hour)
+	if got := Window([]Entry{e}, now, 0, 3*Day); got != 48 {
+		t.Fatalf("window %v", got)
+	}
+	if DayOf(Line{FirstSeen: now.Add(-9 * time.Hour)}, now) != 2 {
+		t.Fatal("yesterday 23:00 is day 2")
+	}
+}

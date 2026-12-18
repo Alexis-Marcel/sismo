@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -21,23 +22,24 @@ type storyReader interface {
 const storyDays = 14 // the daily series' length
 
 type storiesIn struct {
-	Since string `json:"since,omitempty" jsonschema:"stories seen since: 3d, 14d or a time (RFC 3339, YYYY-MM-DD); default 7d"`
-	Topic string `json:"topic,omitempty" jsonschema:"geopolitics, politics, economy, tech, ai, science, climate, health, culture, sport or other"`
-	Limit int    `json:"limit,omitempty" jsonschema:"default 10, at most 30"`
+	Since     string `json:"since,omitempty" jsonschema:"stories seen since: 3d, 14d or a time (RFC 3339, YYYY-MM-DD); default 7d"`
+	Topic     string `json:"topic,omitempty" jsonschema:"geopolitics, politics, economy, tech, ai, science, climate, health, culture, sport or other"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"default 10, at most 30"`
+	MinEvents int    `json:"min_events,omitempty" jsonschema:"only stories told by at least this many events; default 2 (1 shows one-event stories too)"`
 }
 
 type storyOut struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title" jsonschema:"the headline of its biggest recent event"`
 	Topic       string `json:"topic"`
-	Day         int    `json:"day" jsonschema:"day of the story: 1 on the day it started"`
+	Day         int    `json:"day" jsonschema:"day of the story in UTC calendar days: 1 on the day it started"`
 	Trend       string `json:"trend" jsonschema:"new (under 36h), rising, steady or fading: outlets of the last 24h vs the daily mean of the 2 days before"`
 	FirstSeen   string `json:"first_seen"`
 	LastSeen    string `json:"last_seen"`
 	Events      int    `json:"events"`
 	Sources     int    `json:"sources" jsonschema:"outlets summed over its events"`
-	Last24h     int    `json:"sources_24h" jsonschema:"outlets of its events first seen in the last 24h"`
-	Daily       []int  `json:"daily" jsonschema:"outlets per UTC day over 14 days, the oldest first, today last (partial)"`
+	Last24h     int    `json:"sources_24h" jsonschema:"outlets of the last 24h (an event's outlets spread over its life)"`
+	Daily       []int  `json:"daily" jsonschema:"outlets per UTC day over 14 days, the oldest first, today last (partial); an event's outlets spread over its life"`
 	LatestEvent int64  `json:"latest_event" jsonschema:"its newest event, for world_event"`
 }
 
@@ -99,7 +101,8 @@ func (s *Server) addStories() {
 			for _, e := range entries {
 				by[e.StoryID] = append(by[e.StoryID], e)
 			}
-			lines = slices.DeleteFunc(lines, func(l story.Line) bool { return topic != "" && l.Topic != topic })
+			minEvents := cmp.Or(in.MinEvents, 2)
+			lines = slices.DeleteFunc(lines, func(l story.Line) bool { return (topic != "" && l.Topic != topic) || l.Events < minEvents })
 			act := make(map[int64]float64, len(lines))
 			for _, l := range lines {
 				act[l.ID] = story.Activity(by[l.ID], now)
@@ -144,7 +147,7 @@ func (s *Server) stories() (storyReader, error) {
 func storyOf(l story.Line, es []story.Entry, now time.Time) storyOut {
 	o := storyOut{ID: l.ID, Title: l.Title, Topic: l.Topic, Day: story.DayOf(l, now), Trend: story.Trend(l, es, now),
 		FirstSeen: stamp(l.FirstSeen), LastSeen: stamp(l.LastSeen), Events: l.Events, Sources: l.Sources,
-		Last24h: story.Window(es, now, 0, story.Day), Daily: story.Daily(es, now, storyDays)}
+		Last24h: int(math.Round(story.Window(es, now, 0, story.Day))), Daily: story.Daily(es, now, storyDays)}
 	var latest time.Time
 	for _, e := range es {
 		if !e.FirstSeen.Before(latest) {

@@ -68,7 +68,7 @@ func TestStories(t *testing.T) {
 	_, c := connect(t, st, nil)
 
 	var out storiesOut
-	if e := c.call("world_stories", map[string]any{}, &out); e != "" {
+	if e := c.call("world_stories", map[string]any{"min_events": 1}, &out); e != "" {
 		t.Fatal(e)
 	}
 	if len(out.Stories) != 2 || out.Stories[0].ID != 2 || out.Stories[1].ID != 1 {
@@ -80,6 +80,9 @@ func TestStories(t *testing.T) {
 	}
 	if out.Stories[0].Trend != story.New {
 		t.Fatalf("summit %+v", out.Stories[0])
+	}
+	if e := c.call("world_stories", map[string]any{}, &out); e != "" || len(out.Stories) != 1 || out.Stories[0].ID != 1 {
+		t.Fatalf("default min_events: %s %+v", e, out.Stories)
 	}
 	if e := c.call("world_stories", map[string]any{"topic": "politics", "since": "30d"}, &out); e != "" || len(out.Stories) != 1 || out.Stories[0].ID != 1 {
 		t.Fatalf("by topic: %s %+v", e, out.Stories)
