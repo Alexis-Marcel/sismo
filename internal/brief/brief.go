@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +26,7 @@ type Params struct {
 	Profile   string        // a saved profile's name: it fills what is not given here
 	Country   string        // ISO alpha-2, "" for none
 	Neighbors bool          // add the neighbouring countries' section
-	Interests []string      // free text, any language: "tech", "écologie", "Formula 1"
+	Interests []string      // free text, aliases split by "|": "Formula 1|F1|Formule 1|Grand Prix"
 	Since     time.Duration // default 24h
 	Per       int           // events per section, default 5
 }
@@ -55,9 +56,18 @@ type Brief struct {
 	Sections  []Section `json:"sections"`
 }
 
-// Similar is the cosine above which an interest and an event's title are
-// the same subject (calibrated on a real day with paraphrase-multilingual: below 0.5, one-word interests catch unrelated short titles).
+// Similar is the cosine above which an interest, embedded as the sentence
+// "Actualités sur : <aliases>", and an event's title are the same subject
+// (calibrated on a real day with paraphrase-multilingual: above 0.5 the
+// titles are on the subject, below it come car-ban notices for "Formula 1"
+// and weather reports for "climat").
 var Similar = 0.5
+
+// matchStore is the store's optional full-text match of article titles.
+type matchStore interface {
+	EventsMatching(ctx context.Context, aliases []string, since time.Time, limit int) ([]store.EventHits, error)
+	EventsByID(ctx context.Context, ids []int64) ([]model.Event, error)
+}
 
 // localStore is the store's optional per-country query.
 type localStore interface {
@@ -148,7 +158,7 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 	b.Sections = append(b.Sections, Section{Key: "world", Kind: "world", Title: "World", Events: take(world)})
 
 	if p.Country != "" {
-		items, err := local(ctx, st, []string{p.Country}, since, 4*p.Per+20)
+		items, err := local(ctx, st, []string{p.Country}, since, 4*p.Per+20, p.Per)
 		if err != nil {
 			return Brief{}, err
 		}
@@ -156,7 +166,7 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 		if p.Neighbors {
 			b.Neighbors = append(b.Neighbors, Neighbors(p.Country)...)
 			if len(b.Neighbors) > 0 {
-				items, err := local(ctx, st, b.Neighbors, since, 4*p.Per+20)
+				items, err := local(ctx, st, b.Neighbors, since, 4*p.Per+20, p.Per)
 				if err != nil {
 					return Brief{}, err
 				}
@@ -170,18 +180,25 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 		if in == "" {
 			continue
 		}
-		items, err := interest(ctx, st, emb, in, top, since)
+		aliases := Aliases(in)
+		if len(aliases) == 0 {
+			continue
+		}
+		items, err := interest(ctx, st, emb, aliases, top, since)
 		if err != nil {
 			return Brief{}, err
 		}
-		b.Sections = append(b.Sections, Section{Key: "interest:" + in, Kind: "interest", Interest: in, Title: in, Events: take(items)})
+		b.Sections = append(b.Sections, Section{Key: "interest:" + aliases[0], Kind: "interest", Interest: in, Title: aliases[0], Events: take(items)})
 	}
 	return b, nil
 }
 
 // local ranks the events that matter to these countries: by the outlets of
-// theirs covering them, then by the events about them (places).
-func local(ctx context.Context, st model.Store, countries []string, since time.Time, n int) ([]Item, error) {
+// theirs covering them, then by the events about them (places). One outlet
+// alone is a local brief, not news of the country: an event needs two of
+// them (three when enough events have three), or to be about the countries
+// and covered by three outlets.
+func local(ctx context.Context, st model.Store, countries []string, since time.Time, n, per int) ([]Item, error) {
 	label := strings.Join(countries, ",")
 	if len(countries) > 3 {
 		label = "neighbouring"
@@ -232,18 +249,35 @@ func local(ctx context.Context, st model.Store, countries []string, since time.T
 			add(e, 0, true)
 		}
 	}
-	items := make([]Item, 0, len(order))
+	least, three := 2, 0
 	for _, id := range order {
-		items = append(items, *byID[id])
+		if byID[id].LocalSources >= 3 {
+			three++
+		}
+	}
+	if three >= per {
+		least = 3
+	}
+	items := make([]Item, 0, len(order))
+	var weak []Item
+	for _, id := range order {
+		it := *byID[id]
+		about := len(placesIn(it.Event, countries)) > 0
+		if it.LocalSources >= least || about && it.Sources >= 3 && it.LocalSources != 1 {
+			items = append(items, it)
+		} else {
+			weak = append(weak, it)
+		}
 	}
 	// National importance: local outlets count most, being about the
-	// country counts as two of them, the world's score breaks ties.
-	rank := func(it Item) int {
-		r := it.LocalSources
+	// country counts as two of them, and the world's score weighs them, so
+	// national stories win over local briefs.
+	rank := func(it Item) float64 {
+		r := float64(it.LocalSources)
 		if len(placesIn(it.Event, countries)) > 0 {
 			r += 2
 		}
-		return r
+		return r * (1 + math.Log1p(it.Score))
 	}
 	slices.SortStableFunc(items, func(a, b Item) int {
 		if c := cmp.Compare(rank(b), rank(a)); c != 0 {
@@ -251,6 +285,11 @@ func local(ctx context.Context, st model.Store, countries []string, since time.T
 		}
 		return cmp.Compare(b.Score, a.Score)
 	})
+	// A quiet day, or a young database: the weak ones fill the section.
+	slices.SortStableFunc(weak, func(a, b Item) int { return cmp.Compare(b.Score, a.Score) })
+	if len(items) < per {
+		items = append(items, weak...)
+	}
 	return items, nil
 }
 
@@ -284,54 +323,118 @@ func TopicOf(interest string) string {
 	return topicNames[news.CopyKey(interest)]
 }
 
-// interest ranks the events of one interest: its topic when it names one,
-// else the titles closest in meaning to it, else the titles holding its words.
-func interest(ctx context.Context, st model.Store, emb model.Embedder, in string, top []model.Event, since time.Time) ([]Item, error) {
-	if t := TopicOf(in); t != "" {
+// Aliases splits an interest into its names: "Formula 1|F1|Formule 1".
+func Aliases(in string) []string {
+	var out []string
+	for _, a := range strings.Split(in, "|") {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// interest ranks the events of one interest: first those whose articles'
+// titles hold one of its aliases (the more such articles and outlets, the
+// higher), then the events of the topic an alias names (the most widely
+// covered first), then the titles closest in meaning to it.
+func interest(ctx context.Context, st model.Store, emb model.Embedder, aliases []string, top []model.Event, since time.Time) ([]Item, error) {
+	name := aliases[0]
+	var items []Item
+	seen := map[int64]bool{}
+	add := func(it Item) {
+		if !seen[it.ID] {
+			seen[it.ID] = true
+			items = append(items, it)
+		}
+	}
+
+	if ms, ok := st.(matchStore); ok {
+		hits, err := ms.EventsMatching(ctx, aliases, since, 200)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]int64, len(hits))
+		count := make(map[int64]int, len(hits))
+		for i, h := range hits {
+			ids[i], count[h.EventID] = h.EventID, h.Hits
+		}
+		evs, err := ms.EventsByID(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		rank := func(e model.Event) float64 { return float64(count[e.ID]) * math.Log1p(float64(e.Sources)) }
+		slices.SortStableFunc(evs, func(a, b model.Event) int {
+			if c := cmp.Compare(rank(b), rank(a)); c != 0 {
+				return c
+			}
+			return cmp.Compare(b.Score, a.Score)
+		})
+		for _, e := range evs {
+			add(Item{Event: e, Why: fmt.Sprintf("matches: %s (%d articles)", name, count[e.ID])})
+		}
+	} else {
+		for _, e := range top {
+			for _, a := range aliases {
+				if hasWords(e.Title, news.Words(news.Fold(a))) {
+					add(Item{Event: e, Why: "matches: " + name})
+					break
+				}
+			}
+		}
+	}
+
+	for _, a := range aliases {
+		t := TopicOf(a)
+		if t == "" {
+			continue
+		}
 		evs, err := st.Events(ctx, model.EventQuery{Since: since, Topic: t, Limit: 50})
 		if err != nil {
 			return nil, err
 		}
-		items := make([]Item, len(evs))
-		for i, e := range evs {
-			items[i] = Item{Event: e, Why: "topic: " + t}
+		// A topic's events of one outlet are noise; the widest covered first.
+		slices.SortStableFunc(evs, func(a, b model.Event) int {
+			if c := cmp.Compare(len(b.Countries), len(a.Countries)); c != 0 {
+				return c
+			}
+			return cmp.Compare(b.Sources, a.Sources)
+		})
+		for _, e := range evs {
+			if e.Sources >= 2 {
+				add(Item{Event: e, Why: "topic: " + t})
+			}
 		}
-		return items, nil
+		break
 	}
-	type scored struct {
-		Item
-		sim float64
-	}
-	var hits []scored
-	words := news.Words(news.Fold(in))
-	for _, e := range top {
-		if hasWords(e.Title, words) {
-			hits = append(hits, scored{Item{Event: e, Why: "matches: " + in}, 2})
-		}
-	}
+
 	if emb != nil && !strings.HasPrefix(emb.Name(), "hash") {
-		sims, err := similarities(ctx, emb, in, top)
+		sims, err := similarities(ctx, emb, Sentence(aliases), top)
 		if err != nil {
 			return nil, err
 		}
+		type scored struct {
+			Item
+			sim float64
+		}
+		var close []scored
 		for i, e := range top {
-			if sims[i] >= Similar && len(news.Words(e.Title)) >= 4 && !hasWords(e.Title, words) {
-				hits = append(hits, scored{Item{Event: e, Why: fmt.Sprintf("close to: %s (%.2f)", in, sims[i])}, sims[i]})
+			if sims[i] >= Similar && len(news.Words(e.Title)) >= 4 {
+				close = append(close, scored{Item{Event: e, Why: fmt.Sprintf("close to: %s (%.2f)", name, sims[i])}, sims[i]})
 			}
 		}
-	}
-	// The closest in meaning first; among equals, the most covered.
-	slices.SortStableFunc(hits, func(a, b scored) int {
-		if c := cmp.Compare(b.sim, a.sim); c != 0 {
-			return c
+		slices.SortStableFunc(close, func(a, b scored) int { return cmp.Compare(b.sim, a.sim) })
+		for _, c := range close {
+			add(c.Item)
 		}
-		return cmp.Compare(b.Score, a.Score)
-	})
-	items := make([]Item, len(hits))
-	for i, h := range hits {
-		items[i] = h.Item
 	}
 	return items, nil
+}
+
+// Sentence is what an interest is embedded as: a sentence reads closer to
+// titles than a bare word does.
+func Sentence(aliases []string) string {
+	return "Actualités sur : " + strings.Join(aliases[:min(len(aliases), 4)], ", ")
 }
 
 // hasWords tells whether every word appears as a whole word of the title.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ func (fakeEmb) Name() string { return "fake" }
 func (fakeEmb) Embed(_ context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
-		if t == "Formula 1" || len(t) > 4 && t[:4] == "Race" {
+		if strings.Contains(t, "Formula 1") || len(t) > 4 && t[:4] == "Race" {
 			out[i] = []float32{1, 0}
 		} else {
 			out[i] = []float32{0, 1}
@@ -60,6 +61,9 @@ func TestBuild(t *testing.T) {
 	belgium := event("Brussels votes a budget", "politics", 1, []string{"BE"}, []string{"BE"}, map[string]int{"BE": 2})
 	race := event("Race won in the desert by a rookie", "sport", 1, []string{"US"}, nil, map[string]int{"US": 1})
 	chip := event("A new chip for laptops", "tech", 3, []string{"US"}, nil, map[string]int{"US": 1})
+	// One local outlet is a local brief, not news of the neighbours.
+	event("Police news of a small town", "politics", 9, []string{"BE"}, nil, map[string]int{"BE": 1})
+	bike := event("Cycling season opens", "sport", 1, []string{"US"}, nil, map[string]int{"US": 2})
 
 	if err := st.SaveProfile(ctx, store.Profile{Name: "sam", Country: "FR", Neighbors: true, Interests: []string{"Formula 1", "technologie"}}); err != nil {
 		t.Fatal(err)
@@ -94,6 +98,18 @@ func TestBuild(t *testing.T) {
 	}
 	if b.Country != "BE" || b.Sections[len(b.Sections)-1].Key != "interest:desert" || b.Sections[len(b.Sections)-1].Events[0].ID != race.ID {
 		t.Fatalf("override: %+v", b)
+	}
+	// Aliases match the articles' titles, in any of their languages.
+	b, err = Build(ctx, st, nil, Params{Interests: []string{"vélo|cycling season|bicycle", "nothing|nada"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := b.Sections[len(b.Sections)-2]
+	if last.Key != "interest:vélo" || last.Title != "vélo" || len(last.Events) != 1 || last.Events[0].ID != bike.ID || !strings.Contains(last.Events[0].Why, "2 articles") {
+		t.Fatalf("aliases: %+v", last)
+	}
+	if got := b.Sections[len(b.Sections)-1]; got.Key != "interest:nothing" || len(got.Events) != 0 {
+		t.Fatalf("no match: %+v", got)
 	}
 	if _, err := Build(ctx, st, nil, Params{Profile: "nobody"}); err == nil {
 		t.Fatal("unknown profile: no error")
