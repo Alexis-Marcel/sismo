@@ -281,4 +281,4 @@ func boolInt(b bool) int {
 
 // merged tells an event the clusterer merged into another: emptied, last seen
 // at the epoch.
-func merged(e model.Event) bool { return e.Articles == 0 && e.LastSeen.Unix() <= 0 }
+func merged(e model.Event) bool { return e.Articles == 0 && e.LastSeen.Equal(time.Unix(0, 0)) }
