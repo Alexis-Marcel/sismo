@@ -14,6 +14,7 @@
 //	GET /api/stories    the storylines of the last 7 days, the most active first
 //	GET /api/story/{id} one storyline and its timeline, by day
 //	GET /api/live/{id}  the live TV channels to watch an event on, checked on demand
+//	GET /api/brief      one person's briefing (brief.go); /api/profiles keeps named ones
 //
 //	GET /robots.txt     crawlers welcome, or none (NoRobots)
 //
@@ -70,8 +71,9 @@ type Options struct {
 	// and cacheable (public.go); handlers must then leave out what is not
 	// headlines and links, such as articles' summaries.
 	Public     bool
-	TrustProxy bool // take the client's address from CF-Connecting-IP / X-Forwarded-For
-	NoRobots   bool // /robots.txt disallows every crawler
+	TrustProxy bool           // take the client's address from CF-Connecting-IP / X-Forwarded-For
+	NoRobots   bool           // /robots.txt disallows every crawler
+	Embedder   model.Embedder // matches /api/brief's interests by meaning; nil: by topic and words
 }
 
 // Handler serves the page on / and its JSON under /api/.
@@ -94,6 +96,7 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /api/stories", o.stories)
 	mux.HandleFunc("GET /api/story/{id}", o.story)
 	mux.HandleFunc("GET /api/live/{id}", o.liveFor)
+	o.briefRoutes(mux)
 	guard := o.auth
 	if o.Public {
 		guard = o.public
