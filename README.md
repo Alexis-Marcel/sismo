@@ -278,7 +278,8 @@ the tools always link to the original article. Each source keeps its own terms:
 - **GDELT** (the GDELT Project's Global Knowledge Graph): free for any use, research or
   commercial, with attribution: cite the GDELT Project and link to <https://www.gdeltproject.org/>.
 - **RSS/Atom feeds**: each outlet's headlines and links, as their feeds publish them, for
-  personal use; the built-in list is in `internal/source/feeds.go`, and `SISMO_FEEDS_FILE`
+  personal use; the built-in list (about 120 feeds, every continent) is in
+  `internal/source/feeds.go`, and `SISMO_FEEDS_FILE`
   replaces it. Do not republish the full text of an outlet's articles.
 - **Hacker News** (the official Firebase API) and **arXiv** (its RSS; "Thank you to arXiv for use
   of its open access interoperability"): titles and links only.
