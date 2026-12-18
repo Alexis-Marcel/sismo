@@ -252,7 +252,13 @@ func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article, quiet
 	if len(batch) == 0 {
 		return fresh, nil, nil, nil
 	}
-	changed, risen, err = e.o.Clusterer.Add(ctx, batch)
+	err = e.batch(ctx, func(ctx context.Context) error {
+		if changed, risen, err = e.o.Clusterer.Add(ctx, batch); err != nil {
+			return err
+		}
+		risen = e.hush(ctx, quiet, changed, risen)
+		return nil
+	})
 	if err != nil {
 		if len(batch) > maxPending {
 			e.o.Logf("cluster: dropping %d articles left unclustered", len(batch)-maxPending)
@@ -262,7 +268,21 @@ func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article, quiet
 		return fresh, nil, nil, err
 	}
 	e.pending = nil
-	return fresh, changed, e.hush(ctx, quiet, changed, risen), nil
+	return fresh, changed, risen, nil
+}
+
+// Batcher is a Store that can group writes: Batch runs fn with a context whose
+// writes share one transaction (the SQLite store's).
+type Batcher interface {
+	Batch(ctx context.Context, fn func(context.Context) error) error
+}
+
+// batch runs fn in one store transaction when the store can batch writes.
+func (e *Engine) batch(ctx context.Context, fn func(context.Context) error) error {
+	if b, ok := e.o.Store.(Batcher); ok {
+		return b.Batch(ctx, fn)
+	}
+	return fn(ctx)
 }
 
 // hush decides which of the events the clusterer changed are reported as

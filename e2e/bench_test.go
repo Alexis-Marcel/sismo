@@ -118,7 +118,7 @@ func BenchmarkClusterAdd(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	if _, _, err := cl.Add(ctx, seed); err != nil {
+	if err := st.Batch(ctx, func(ctx context.Context) error { _, _, err := cl.Add(ctx, seed); return err }); err != nil {
 		b.Fatal(err)
 	}
 	if n, _ := st.CountEvents(ctx, now.Add(-48*time.Hour)); n != 5000 {
@@ -134,7 +134,8 @@ func BenchmarkClusterAdd(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if _, _, err := cl.Add(ctx, fresh); err != nil {
+		// The engine groups a round's writes in one transaction.
+		if err := st.Batch(ctx, func(ctx context.Context) error { _, _, err := cl.Add(ctx, fresh); return err }); err != nil {
 			b.Fatal(err)
 		}
 	}
