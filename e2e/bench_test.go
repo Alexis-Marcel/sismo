@@ -60,15 +60,15 @@ func storyID(t string) (int, bool) {
 	return id, err == nil
 }
 
-// articles makes n articles from 40 outlets, story i%stories each.
-func articles(prefix string, n, stories int, now time.Time) []model.Article {
+// articles makes n articles from 40 outlets, story base+i%stories each.
+func articles(prefix string, n, base, stories int, now time.Time) []model.Article {
 	arts := make([]model.Article, n)
 	countries := []string{"US", "FR", "DE", "GB", "JP", "BR", "IN", "ZA"}
 	for i := range arts {
 		src := fmt.Sprintf("outlet%d.example.org", i%40)
 		arts[i] = model.Article{
 			URL:       fmt.Sprintf("https://%s/%s/%d", src, prefix, i),
-			Title:     fmt.Sprintf("story %d: headline %s %d about the world", i%stories, prefix, i),
+			Title:     fmt.Sprintf("story %d: headline %s %d about the world", base+i%stories, prefix, i),
 			Summary:   "A summary sentence of reasonable length that says what happened and where.",
 			Source:    src,
 			Country:   countries[i%len(countries)],
@@ -98,7 +98,7 @@ func BenchmarkStoreAddArticles(b *testing.B) {
 	now := time.Now()
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		arts := articles("add"+strconv.Itoa(i), 5000, 5000, now)
+		arts := articles("add"+strconv.Itoa(i), 5000, 0, 5000, now)
 		if _, err := st.AddArticles(ctx, arts); err != nil {
 			b.Fatal(err)
 		}
@@ -106,25 +106,29 @@ func BenchmarkStoreAddArticles(b *testing.B) {
 }
 
 // BenchmarkClusterAdd clusters 1,000 new articles against 5,000 active
-// events of 768-dimension vectors. Each round adds events, so the active set
-// grows past 5,000 with b.N; run it with -benchtime=1x..5x.
+// events of 768-dimension vectors: half join known stories, half open new
+// ones, so the active set grows by 500 events a round; run it with
+// -benchtime=1x..5x.
 func BenchmarkClusterAdd(b *testing.B) {
 	ctx := context.Background()
 	st := openStore(b)
 	now := time.Now()
 	cl := cluster.New(st, groupEmbedder{}, cluster.Options{})
-	seed, err := st.AddArticles(ctx, articles("seed", 5000, 5000, now))
+	seed, err := st.AddArticles(ctx, articles("seed", 5000, 0, 5000, now))
 	if err != nil {
 		b.Fatal(err)
 	}
 	if _, _, err := cl.Add(ctx, seed); err != nil {
 		b.Fatal(err)
 	}
+	if n, _ := st.CountEvents(ctx, now.Add(-48*time.Hour)); n != 5000 {
+		b.Fatalf("%d events after the seed, want 5000", n)
+	}
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
 		b.StopTimer()
 		// Half join known stories, half are new ones.
-		arts := articles("round"+strconv.Itoa(i), 1000, 10000, now)
+		arts := articles("round"+strconv.Itoa(i), 1000, 4500+500*i, 1000, now)
 		fresh, err := st.AddArticles(ctx, arts)
 		if err != nil {
 			b.Fatal(err)
@@ -133,6 +137,10 @@ func BenchmarkClusterAdd(b *testing.B) {
 		if _, _, err := cl.Add(ctx, fresh); err != nil {
 			b.Fatal(err)
 		}
+	}
+	b.StopTimer()
+	if n, _ := st.CountEvents(ctx, now.Add(-48*time.Hour)); n != 5000+500*b.N {
+		b.Errorf("%d events after %d rounds, want %d", n, b.N, 5000+500*b.N)
 	}
 }
 
@@ -156,7 +164,7 @@ func BenchmarkWorldEvents(b *testing.B) {
 		}
 	}
 	for i := range 4 {
-		fresh, err := st.AddArticles(ctx, articles("w"+strconv.Itoa(i), 5000, events, now))
+		fresh, err := st.AddArticles(ctx, articles("w"+strconv.Itoa(i), 5000, 0, events, now))
 		if err != nil {
 			b.Fatal(err)
 		}
