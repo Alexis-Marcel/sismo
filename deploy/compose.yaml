@@ -3,6 +3,9 @@
 #   openssl rand -hex 32 > mcp_token && chmod 644 mcp_token
 #   docker compose up -d
 #
+# Over HTTP sismo serves MCP statelessly: a client such as Eriphe hears no notification and
+# polls world://rising (every few minutes: a read of SQLite, no model).
+#
 # Resources, for both services together:
 # - Ollama with bge-m3 (568M parameters, about 1.2 GB on disk): about 2 GB of RAM while it
 #   embeds, idle otherwise. On CPU, 2-4 cores embed a GDELT pass (a few hundred titles) in
@@ -12,11 +15,11 @@
 #
 # An API instead of the sidecar: delete the ollama and ollama-pull services and the
 # depends_on below, then set in .env (or here) an OpenAI-compatible /v1/embeddings
-# endpoint:
+# endpoint (sismo adds /v1/embeddings to the base URL):
 #   OpenAI:  SISMO_EMBED_URL=https://api.openai.com   SISMO_EMBED_MODEL=text-embedding-3-small
 #   Mistral: SISMO_EMBED_URL=https://api.mistral.ai   SISMO_EMBED_MODEL=mistral-embed
 # and its key as SISMO_EMBED_KEY, or better as a file in SISMO_EMBED_KEY_FILE (a second
-# secret, as mcp_token below). Changing the model later makes the stored vectors meaningless:
+# secret, as mcp_token below, and its path in the container). Changing the model later makes the stored vectors meaningless:
 # start from an empty volume.
 
 name: sismo
@@ -33,8 +36,13 @@ services:
       SISMO_DB: /data/sismo.db
       SISMO_EMBED_URL: ${SISMO_EMBED_URL:-http://ollama:11434}
       SISMO_EMBED_MODEL: ${SISMO_EMBED_MODEL:-bge-m3}
-      # Optional (README, Configuration): SISMO_SOURCES, SISMO_FEEDS_FILE, SISMO_RETENTION,
-      # SISMO_EMBED_PREFIX.
+      # Passed on only when set (in .env or the shell): README, Configuration.
+      SISMO_EMBED_KEY:
+      SISMO_EMBED_KEY_FILE:
+      SISMO_EMBED_PREFIX:
+      SISMO_SOURCES:
+      SISMO_FEEDS_FILE:
+      SISMO_RETENTION:
       MCP_TOKEN_FILE: /run/secrets/mcp_token
       TZ: ${TZ:-UTC}
     secrets:
@@ -45,10 +53,12 @@ services:
       # Behind the bearer token. Bind to 127.0.0.1 when only this machine's Eriphe calls it.
       - "${SISMO_PORT:-8080}:8080"
     read_only: true
+    # SQLite may spill temporary files.
+    tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
-      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       start_period: 20s

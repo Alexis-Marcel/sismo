@@ -26,6 +26,6 @@ ENV SISMO_DB=/data/sismo.db SISMO_TRANSPORT=http
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+  CMD ["/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
 ENTRYPOINT ["/sismo"]
 CMD ["-addr", ":8080"]

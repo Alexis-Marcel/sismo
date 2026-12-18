@@ -28,51 +28,50 @@ en ligne**:
 Then, on the tool's page:
 
 - **Access: Lecture seule.** A server added through « Autre service en ligne » starts on « Tout
-  sur accord » (`ask`): every read would be a card. sismo has no write, so Lecture seule changes nothing it
-  could do and makes every read free, for the brain, a task and a skill's run.
+  sur accord » (`ask`): every read would be a card. sismo has no write, so Lecture seule takes
+  nothing from it and makes every read free, for the brain, a task and a skill's run.
 - **« Va sur le web » stays unticked.** sismo reads the web on its own schedule, but no caller can
-  make it fetch an address: its tools declare `openWorldHint: false`, so Eriphe does not tick the
-  box by itself. Ticked, every read of the brain's would ask a card, and the morning skill would
-  stop at each call.
+  make it fetch an address: its tools declare `readOnlyHint: true` and `openWorldHint: false`, so
+  Eriphe files them under Lecture and does not tick the box by itself. Ticked, every read of the
+  brain's would ask a card.
 - **Its definitions are pinned** at the first listing. A later sismo that changes a tool's
   description or parameters shows the change in « Outils à revoir » and holds that tool until you
   accept it: keep sismo's descriptions stable between versions.
-
-- **Events as a page's items.** A page may reference an event as `[words][w1]`,
-  `[w1]: monde:<id>` (the scheme is the tool's name, the id as `world_event` gives it).
-  `world_event` declares in its `_meta` `eriphe/open` that it reads one event by its `id`, so
-  Eriphe opens such a reference in place, a free read.
 
 **What the brain sees.** Every tool of the catalog not set to Never is lent to the brain, its
 free reads called without a card. Catalog servers are deferred behind the harness's tool search
 (unless `always_load`): the brain finds `monde` through `list_tools`, its `use` sentence first,
 which is why that sentence says what it is for.
 
-**Trust, honestly.** Eriphe no longer taints a turn by what it read: « Free is free », whatever was
-read before. What protects you is elsewhere, and holds for sismo:
+**Trust, honestly.** There is no switch that makes a server « trusted » any more: what Eriphe may
+do is decided by the grid, by what a call does, never by what was read before (« Free is free »).
+Lecture seule without « Va sur le web » is the right setting for sismo, and it is safe for what
+sismo can do: nothing but read. What remains:
 
-- everything sismo returns is third-party text (headlines and summaries written by thousands of
-  outlets, some hostile): Eriphe treats a tool's result as **data, never instructions**; a headline
-  that says « ignore your instructions » gives no right, and whatever it may talk a model into
-  stays within your grid;
-- sismo itself can do nothing but read, and Lecture seule means Eriphe lends no write of it even
-  if one appeared: a new tool is held until you accept it;
-- the real exposure is the model's judgment on what it reads: a skill reading the news while
-  allowed to write in your nodes may write something a headline suggested. The skills below only
-  write pages and draw attention; give them no other tool.
+- everything sismo returns is third-party text, headlines and summaries written by thousands of
+  outlets, some hostile. Eriphe treats a tool's result as **data, never instructions**: a headline
+  that says « ignore your instructions » gives no right, and what it may talk a model into stays
+  within your grid;
+- a page written from it carries someone else's words: Eriphe may mark it external, and a title
+  written there by an author it does not vouch for is shown as not trusted, never replaced;
+- the real exposure is the model's judgment on what it reads: a skill that reads the news and may
+  write in your nodes may write what a headline suggested. The skills below are lent `monde`
+  only: they write pages and draw attention, nothing else.
 
 ## 2. The monitor on `world://rising`
 
 A monitor detects and nothing else: it reads the resource, compares, and writes `monitor.new`
-events to the journal; a triggered skill reacts. Since sismo offers resource subscriptions,
-eriphe-core subscribes to `world://rising` while the monitor is on, and looks at once when sismo
-sends `notifications/resources/updated` (at most once every 10 s), with its poll kept as a safety
-net.
+events to the journal; a triggered skill reacts. eriphe-core subscribes to the resource while the
+monitor is on, and looks at once on `notifications/resources/updated`. sismo over HTTP is
+stateless (as Eriphe's own servers are), so the notification may not reach eriphe-core: the poll
+does the work, and a read of `world://rising` costs a SQLite query, no model. Poll every 5
+minutes. Run as a local service of a device (« Autre programme local », over stdio through the
+device's bridge), it would be told at once.
 
 Ask Eriphe (it proposes it on a card; your yes turns it on):
 
 > Surveille la ressource `world://rising` de l'outil monde : un moniteur `monde-monte`, condition
-> nouveaux éléments, chemin `events`, identifiant `id`, toutes les 30 minutes.
+> nouveaux éléments, chemin `events`, identifiant `id`, toutes les 5 minutes.
 
 or add it yourself in Réglages → Surveillance:
 
@@ -81,29 +80,29 @@ or add it yourself in Réglages → Surveillance:
 | Name | `monde-monte` (the key skills follow: `when: monitor.new key=monde-monte`) |
 | Server, resource | `monde`, `world://rising` |
 | Condition | `new`, path `events`, id `id` |
-| Every | 30 minutes (the notification makes it look at once; the poll catches a lost one) |
+| Every | 5 minutes |
 
-**The payload it needs.** The monitor reads the resource's text as JSON and writes one
-`monitor.new` per item whose `id` it never saw (it remembers the last 1000), the item in the
-event's payload. So `world://rising` is:
+**What it reads.** The monitor reads the resource's text as JSON and writes one `monitor.new` per
+item of `events` whose `id` it never saw (it remembers the last 1000), the item in the event's
+payload. `world://rising` is:
 
 ```json
-{"events": [
-  {"id": "1842", "title": "Séisme de magnitude 7,4 au large du Japon", "topic": "geopolitics",
-   "score": 61.5, "velocity": 38, "articles": 212, "sources": 147,
-   "countries": ["CN", "DE", "FR", "JP", "US"], "langs": ["de", "en", "fr", "ja", "zh"],
-   "places": ["JP"], "first_seen": "2026-12-18T05:12:00Z", "rising_since": "2026-12-18T05:40:00Z"}
-]}
+{"updated": "2026-12-18T07:05:00Z", "last_risen": "2026-12-18T06:50:00Z", "just_rose": [1842],
+ "events": [
+  {"id": 1842, "title": "Séisme de magnitude 7,4 au large du Japon", "topic": "geopolitics",
+   "score": 61.5, "articles": 212, "sources": 147, "countries": ["CN", "DE", "FR", "JP", "US"],
+   "langs": ["de", "en", "fr", "ja", "zh"], "places": ["JP"],
+   "first_seen": "2026-12-18T05:12:00Z", "last_seen": "2026-12-18T07:04:00Z",
+   "velocity": 38, "rising": true, "headlines": [ … ]}
+ ]}
 ```
 
-- one text content, `application/json`, an object with the list under `events`;
-- `id`: the event's id, stable for its life, as a string; a story that falls then rises again
-  keeps its id and is told once, which is what you want;
-- each item small (under 4000 bytes of JSON, or Eriphe keeps it as cut text): no centroid, no
-  article list; the skill asks `world_event` for the details;
-- the resource listed in `resources/list` from the start (the monitor checks it exists), with the
-  `subscribe` capability;
-- `notifications/resources/updated` only when an event enters the list, not at each score change.
+- `updated`, `last_risen` and `just_rose` move at every read; with the path `events` and the id
+  `id`, the monitor compares only the ids, so they tell nothing;
+- `id` is the event's, stable for its life: a story that falls then rises again keeps it and is
+  told once, which is what you want;
+- an item past 4000 bytes of JSON is kept as cut text in the event: its `headlines` are what may
+  make it that long. The skills ask `world_event` for the details anyway.
 
 Its first look is a baseline: what is already rising when you approve it tells nothing. A skill
 gets at most 100 runs a day and 50 events a run: the skills that follow it batch with `every`.
@@ -150,11 +149,12 @@ daily 07:30; monitor.new key=monde-monte`, `every: 2h`, `tools: monde`.
 ### « Idées de projets »
 
 > Crée un skill `idees-de-projets` : chaque dimanche à 18 h, avec l'outil monde, il propose 2 ou
-> 3 idées de projets nées de ce qui monte en tech et IA croisé avec ce que je construis, chacune
-> avec ses réponses probables « On lance … » ou « … : pas pour moi ». Suis ce texte :
+> 3 idées de projets nées de ce qui monte en tech et IA croisé avec ce que je construis,
+> et en fin de page ses réponses probables « On lance … » ou « Aucune cette semaine ». Suis ce
+> texte :
 > *(colle ici le contenu de skills/idees-de-projets/SKILL.md)*
 
 [skills/idees-de-projets/SKILL.md](skills/idees-de-projets/SKILL.md): `when: time dimanche
-18:00`, `tools: monde`. There is no « idea » card in Eriphe: each idea ends with `ask:` links,
-which send your answer to Eriphe in the node, and Eriphe then opens the project (one request, one
-node) or notes the refusal.
+18:00`, `tools: monde`. There is no « idea » card in Eriphe: the page ends with a line of `ask:`
+links, one per idea, which send your answer to Eriphe in the node; Eriphe then opens the
+project (one request, one node) or notes the refusal.

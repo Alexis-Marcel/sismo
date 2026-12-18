@@ -38,7 +38,7 @@ caller gives).
 | Tool | What |
 |---|---|
 | `world_events` | the most important events, by period, topic, outlet country, country it is about, or rising only |
-| `world_event` | one event: its numbers and its articles (titles, outlets, countries, languages, links), the earliest first |
+| `world_event` | one event by its `id`: its numbers and its articles (titles, outlets, languages, links), grouped by outlet country |
 | `world_compare` | how one event is told by outlets of different countries, their headlines side by side: where the accounts diverge |
 | `world_search` | the articles whose title or summary match words, the newest first |
 | `world_status` | the sources and their last fetch, counts, the embedding model, the last pass |
@@ -48,25 +48,29 @@ Topics: `geopolitics`, `politics`, `economy`, `tech`, `ai`, `science`, `climate`
 
 | Resource | What |
 |---|---|
-| `world://rising` | the events rising now, `{"events": [...]}`, each with a stable `id`. **Subscribable**: `resources/subscribe`, then `notifications/resources/updated` when an event starts rising |
-| `world://today` | the day's most important events, by topic |
+| `world://rising` | the events rising over the last 6 hours, `{"updated", "last_risen", "just_rose", "events": [...]}`, each event as `world_events` gives it, with its stable `id`. **Subscribable**: `resources/subscribe`, then `notifications/resources/updated` when events start rising (`just_rose`: their ids) |
+| `world://today` | the 30 most important events of the last 24 hours |
+
+Over HTTP the server is stateless, as Eriphe's own servers are: a subscriber is sure to hear the
+notifications over stdio only; over HTTP it should also read `world://rising` again every few
+minutes (a read of SQLite, no model).
 
 ## Configuration
 
 | Env / flag | Default | |
 |---|---|---|
-| `SISMO_TRANSPORT` | `stdio` (`http` in the image) | `stdio` or `http` |
-| `-addr` | `:8080` | the HTTP address: MCP at `/mcp`, `GET /health` |
-| `SISMO_DB` | `sismo.db` (`/data/sismo.db` in the image) | the SQLite file |
-| `SISMO_EMBED_URL` | | base URL of an OpenAI-compatible embeddings API (`http://ollama:11434`, `https://api.openai.com`) |
-| `SISMO_EMBED_MODEL` | `bge-m3` | the embedding model: a multilingual one, or stories will not cross languages |
-| `SISMO_EMBED_KEY`, `SISMO_EMBED_KEY_FILE` | | the API's key, when it needs one |
-| `SISMO_EMBED_PREFIX` | | a text put before each title, for the models that expect one (e5: `query: `) |
+| `SISMO_TRANSPORT` (`MCP_TRANSPORT`), `-transport` | `stdio` (`http` in the image) | `stdio` or `http` |
+| `SISMO_ADDR` (`MCP_ADDR`), `-addr` | `:8080` | the HTTP address: MCP at `/mcp`, `GET /healthz` without the token |
+| `SISMO_DB`, `-db` | `./data/sismo.db` (`/data/sismo.db` in the image) | the SQLite file; its folder is made if missing |
+| `SISMO_EMBED_URL` | | base URL of an OpenAI-compatible embeddings API, to which `/v1/embeddings` is added (`http://ollama:11434`, `https://api.openai.com`). Without it, a hash embedder: it runs, but stories no longer cross languages |
+| `SISMO_EMBED_MODEL` | | the embedding model (`bge-m3` in the compose file): a multilingual one |
+| `SISMO_EMBED_KEY`, `SISMO_EMBED_KEY_FILE` | | the API's key, when it needs one (the file wins) |
+| `SISMO_EMBED_PREFIX` | | a text put before each title, for the models trained with one (e5: `query: `) |
 | `SISMO_SOURCES` | all | the sources to run, by commas: `gdelt,rss,hn,arxiv` |
-| `SISMO_FEEDS_FILE` | built-in list | the RSS/Atom feeds to read |
-| `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires; set one as soon as it listens beyond localhost |
-| `SISMO_RETENTION` | | how long articles and events are kept |
-| `-once` | | one pass of every source, then exit: to try a configuration |
+| `SISMO_FEEDS_FILE` | built-in list | a JSON list of feeds replacing the built-in ones |
+| `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins); without one, sismo warns that anyone who reaches it can use it |
+| `SISMO_RETENTION` | `14d` | how long news is kept: days (`14d`) or a duration (`72h`) |
+| `-once` | | fetch every source once, print the top stories and exit: to try a configuration |
 
 Changing the embedding model makes the stored vectors meaningless: start from an empty database.
 
@@ -79,7 +83,7 @@ and a one-shot service that pulls `bge-m3`; about 2 GB of RAM, no GPU):
 cd deploy
 openssl rand -hex 32 > mcp_token && chmod 644 mcp_token
 docker compose up -d
-curl -s localhost:8080/health
+curl -s localhost:8080/healthz
 ```
 
 The compose file says how to use an API (OpenAI, Mistral) instead of the sidecar.

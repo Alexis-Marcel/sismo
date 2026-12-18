@@ -35,9 +35,10 @@ rien. Lis `world_event` pour vérifier avant d'écrire.
 ## Ce que tu écris
 
 - Dans le nœud du projet, sous une section « Dans le monde » (crée-la à la fin si elle manque),
-  une ligne datée par événement : ce qui s'est passé, en quoi ça le touche, en une phrase, et la
-  référence de l'événement (`[le détail][w1]` … `[w1]: monde:<id>`, l'`id` tel que l'outil le
-  donne). Jamais deux fois le même événement dans un projet : relis la section avant.
+  une ligne datée par événement (`node_edit`) : ce qui s'est passé, en quoi ça le touche, en
+  une phrase, et un article qui le raconte en référence (`[le détail][w1]` … `[w1]: https://…`,
+  l'adresse telle que `world_event` la donne, jamais inventée). Jamais deux fois le même
+  événement dans un projet : relis la section avant.
 - Ne change rien d'autre dans ses pages.
 - Dans ton propre nœud, une ligne par lien écrit, `[[Titre du projet]]` et l'événement ; rien
   s'il n'y en a pas.

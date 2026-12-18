@@ -31,12 +31,13 @@ beaucoup.
 
 Au format des pages (`page_format`), en français, une section par idée :
 
-- un titre court, puis en quelques lignes : **le déclic** (le fait de la semaine, avec sa
-  référence `[w1]: monde:<id>`), **l'idée**, **pourquoi lui** (le lien avec `[[son projet]]`),
-  **la première version** (ce qu'on aurait au bout d'un week-end) ;
-- à la fin de la section, sur une ligne seule, ses réponses probables, qui nomment l'idée (un
-  clic envoie leurs mots tels quels) :
-  `[On lance « Titre »](ask:) · [« Titre » : pas pour moi](ask:)`.
+- un titre court, puis en quelques lignes : **le déclic** (le fait de la semaine, avec un
+  article en référence, `[w1]: https://…` tel que `world_event` le donne), **l'idée**,
+  **pourquoi lui** (le lien avec `[[son projet]]`), **la première version** (ce qu'on aurait au bout d'un week-end) ;
+- à la fin de la page, sur une ligne seule, ses réponses probables, une par idée puis un refus,
+  qui nomment l'idée (un clic t'envoie leurs mots tels quels) :
+  `[On lance « Titre 1 »](ask:) · [On lance « Titre 2 »](ask:) · [Aucune cette semaine](ask:)`.
+  Pas de bouton ni de lien `do:`.
 
 Tu ne lances rien toi-même : sa réponse arrive à Eriphe dans ce nœud, qui ouvre le projet s'il
 dit oui.
