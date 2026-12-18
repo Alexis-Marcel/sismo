@@ -625,7 +625,8 @@ async function loadProfiles() {
     profiles.list = null;
     profiles.writable = false;
   }
-  if (!pickProfile(profiles.name, false)) pickProfile("", false);
+  // a profile gone or out of reach: this browser's settings, the stored name kept for next time
+  if (!pickProfile(profiles.name, false)) { const n = profiles.name; pickProfile("", false); if (!profiles.list) remember(n); }
 }
 
 // pickProfile shows a profile's settings ("" for this browser's); false when it does not exist.
@@ -633,7 +634,7 @@ function pickProfile(n, reload = true) {
   const p = n && profiles.list ? profiles.list.find((x) => x.name === n) : null;
   if (n && !p) return false;
   profiles.name = n;
-  try { if (n) localStorage.setItem("sismo.profile", n); else localStorage.removeItem("sismo.profile"); } catch (_) { /* storage off */ }
+  remember(n);
   const src = p || local;
   prefs.country = typeof src.country === "string" && /^[A-Z]{2}$/.test(src.country) ? src.country : local.country;
   prefs.neighbors = src.neighbors === undefined ? true : !!(Array.isArray(src.neighbors) ? src.neighbors.length : src.neighbors);
@@ -642,6 +643,10 @@ function pickProfile(n, reload = true) {
   if (state.view === "feed") drawPrefs();
   if (reload) { state.rising = undefined; loadFeed(); }
   return true;
+}
+
+function remember(n) {
+  try { if (n) localStorage.setItem("sismo.profile", n); else localStorage.removeItem("sismo.profile"); } catch (_) { /* storage off */ }
 }
 
 function profileBody() {
@@ -690,14 +695,16 @@ function savePrefs() {
   // a profile: save it once the edits pause, then ask its feed again
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    const before = profiles.err + profiles.writable;
     try { await putProfile(profileBody()); profiles.err = ""; } catch (err) { console.error(err); profiles.err = t("saveFail"); }
-    if (state.view === "feed") drawPrefs();
+    // redraw only when the outcome changed: a redraw would drop what is being typed
+    if (state.view === "feed" && profiles.err + profiles.writable !== before) drawPrefs();
     loadFeed();
   }, 600);
 }
 
 function addInterest(k) {
-  k = k.trim().replace(/\s+/g, " ").slice(0, 40);
+  k = k.replace(/,/g, " ").trim().replace(/\s+/g, " ").slice(0, 40); // a comma would split it in the query
   if (!k || prefs.interests.some((x) => x.toLowerCase() === k.toLowerCase()) || prefs.interests.length >= 12) return;
   prefs.interests.push(k);
   drawPrefs();
@@ -760,7 +767,12 @@ async function loadFeed() {
     if (ask !== feedAsk) return;
     if (r.status === 404 || r.status === 405) { state.feed = null; state.feedState = "soon"; }
     else if (!r.ok) throw new Error("api/brief: " + r.status);
-    else { d = await r.json(); if (ask !== feedAsk) return; state.feed = d; state.feedState = ""; }
+    else {
+      d = await r.json();
+      if (ask !== feedAsk) return;
+      for (const sec of d.sections || []) for (const e of sec.events || []) { e.places ||= []; e.countries ||= []; e.langs ||= []; }
+      state.feed = d; state.feedState = "";
+    }
   } catch (err) {
     console.error(err);
     if (ask !== feedAsk) return;
