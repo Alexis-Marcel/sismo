@@ -201,39 +201,3 @@ func TestAddChecks(t *testing.T) {
 		t.Fatalf("remove a: %v %v", ok, w.List())
 	}
 }
-
-type fakeClusterer struct {
-	changed []model.Event
-	err     error
-	loaded  bool
-}
-
-func (c *fakeClusterer) Add(context.Context, []model.Article) ([]model.Event, []model.Event, error) {
-	return c.changed, nil, c.err
-}
-func (c *fakeClusterer) Load(context.Context) error { c.loaded = true; return nil }
-
-func TestWrap(t *testing.T) {
-	f := &fakeEvents{}
-	w, h := newWatcher(t, f, NewMemory())
-	w.Add(ctx, Watch{Name: "m", Query: "MiCA"})
-	inner := &fakeClusterer{changed: []model.Event{{ID: 1, Title: "MiCA", Sources: 3}}}
-	f.events = inner.changed
-	c := Wrap(inner, w)
-	if err := c.Load(ctx); err != nil || !inner.loaded {
-		t.Fatal("load not passed")
-	}
-	if changed, _, err := c.Add(ctx, nil); err != nil || len(changed) != 1 {
-		t.Fatalf("add: %v %v", changed, err)
-	}
-	if len(h.calls["m"]) != 1 {
-		t.Fatalf("heard %v", h.calls)
-	}
-	if evs, err := c.Refresh(ctx); evs != nil || err != nil {
-		t.Fatalf("refresh %v %v", evs, err)
-	}
-	// Without a watcher it only passes through.
-	if _, _, err := Wrap(inner, nil).Add(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-}

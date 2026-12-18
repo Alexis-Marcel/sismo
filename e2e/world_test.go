@@ -251,6 +251,11 @@ func start(t testing.TB, w *world, db string, opts ...func(*engine.Options)) *si
 	s := &sismo{st: st, cl: cl}
 	s.srv = mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return s.eng.Status() }, Version: "test"})
 	o := engine.Options{Sources: w.sources(), Store: st, Clusterer: cl, OnRisen: s.srv.Risen, ColdQuiet: -1,
+		OnChanged: func(ctx context.Context, evs []model.Event) {
+			if err := s.srv.Watches().Changed(ctx, evs); err != nil {
+				t.Errorf("watch: %v", err)
+			}
+		},
 		Logf: func(f string, a ...any) { t.Logf(f, a...) }}
 	for _, f := range opts {
 		f(&o)

@@ -26,6 +26,9 @@ type Options struct {
 	// OnRisen hears the events that just started to rise, after each fetch
 	// that made some rise.
 	OnRisen func([]model.Event)
+	// OnChanged hears every event the clusterer changed, once its writes are
+	// committed (outside the store's batch, so it may write to the store).
+	OnChanged func(context.Context, []model.Event)
 	// Retention is how long news is kept: 14 days when zero.
 	Retention time.Duration
 	// PruneEvery is how often old news is dropped: an hour when zero.
@@ -268,6 +271,9 @@ func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article, quiet
 		return fresh, nil, nil, err
 	}
 	e.pending = nil
+	if e.o.OnChanged != nil && len(changed) > 0 {
+		e.o.OnChanged(ctx, changed)
+	}
 	return fresh, changed, risen, nil
 }
 

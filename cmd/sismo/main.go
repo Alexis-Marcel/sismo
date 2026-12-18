@@ -158,7 +158,7 @@ func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mc
 	}
 	var eng *engine.Engine
 	srv := mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: cfg.Version})
-	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: watch.Wrap(cl, srv.Watches()), OnRisen: srv.Risen, Retention: cfg.Retention,
+	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: cl, OnRisen: srv.Risen, OnChanged: watchChanged(srv.Watches()), Retention: cfg.Retention,
 		StateFile: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".state.json"})
 	names := make([]string, len(srcs))
 	for i, s := range srcs {
@@ -334,4 +334,17 @@ func atoiOr(s string, def int) int {
 		return n
 	}
 	return def
+}
+
+// watchChanged shows the events the clusterer changed to the watches; a
+// watch's error is logged, it never fails the fetch.
+func watchChanged(w *watch.Watcher) func(context.Context, []model.Event) {
+	if w == nil {
+		return nil
+	}
+	return func(ctx context.Context, evs []model.Event) {
+		if err := w.Changed(ctx, evs); err != nil {
+			log.Printf("watch error=%q", err.Error())
+		}
+	}
 }
