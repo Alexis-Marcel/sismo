@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,12 +37,29 @@ func (s *fakeSource) Fetch(context.Context) ([]model.Article, error) {
 	}, nil
 }
 
-// fakeStore keeps URLs only: enough for the engine.
+// fakeStore keeps URLs only: enough for the engine. It holds an event unless
+// empty is set, and records the events saved.
 type fakeStore struct {
 	model.Store
 	mu     sync.Mutex
 	seen   map[string]bool
 	pruned []time.Time
+	empty  bool
+	saved  []model.Event
+}
+
+func (s *fakeStore) Events(context.Context, model.EventQuery) ([]model.Event, error) {
+	if s.empty {
+		return nil, nil
+	}
+	return []model.Event{{ID: 1}}, nil
+}
+
+func (s *fakeStore) SaveEvent(_ context.Context, e *model.Event) error {
+	s.mu.Lock()
+	s.saved = append(s.saved, *e)
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *fakeStore) AddArticles(_ context.Context, arts []model.Article) ([]model.Article, error) {
@@ -73,9 +94,9 @@ func (c *fakeClusterer) Add(_ context.Context, arts []model.Article) (changed, r
 	defer c.mu.Unlock()
 	for _, a := range arts {
 		c.added++
-		ev := model.Event{ID: a.ID, Title: a.Title}
+		ev := model.Event{ID: a.ID, Title: a.Title, Rising: c.added%3 == 0}
 		changed = append(changed, ev)
-		if c.added%3 == 0 {
+		if ev.Rising {
 			risen = append(risen, ev)
 		}
 	}
@@ -209,5 +230,96 @@ func TestClustererRetry(t *testing.T) {
 	// The second batch holds the two pending articles and the one new.
 	if cl.added != 3 || len(cl.got) != 5 || e.Status().Sources[0].LastError != "" {
 		t.Fatalf("clustered %d, got %v, status %+v", cl.added, cl.got, e.Status().Sources[0])
+	}
+}
+
+// A source's first fetch after a start is quiet: what it brings is a backlog
+// new to us, not a story growing now. Nothing is reported rising and the
+// rising flags the clusterer stored are cleared; the next fetch reports.
+func TestFirstFetchQuiet(t *testing.T) {
+	a := &fakeSource{name: "a", interval: time.Hour}
+	st := &fakeStore{seen: map[string]bool{}}
+	cl := &fakeClusterer{added: 2} // the first article rises
+	var risen atomic.Int32
+	e := New(Options{Sources: []model.Source{a}, Store: st, Clusterer: cl,
+		OnRisen: func(evs []model.Event) { risen.Add(int32(len(evs))) }, Logf: t.Logf})
+	e.Once(context.Background())
+	if risen.Load() != 0 || e.Status().Risen != 0 {
+		t.Fatalf("risen %d, status %+v", risen.Load(), e.Status())
+	}
+	if len(st.saved) != 1 || st.saved[0].Rising || st.saved[0].ID != 1 {
+		t.Fatalf("saved %+v", st.saved)
+	}
+	cl.added = 2
+	e.Once(context.Background())
+	if risen.Load() != 1 || e.Status().Risen != 1 || len(st.saved) != 1 {
+		t.Fatalf("second fetch: risen %d, saved %+v", risen.Load(), st.saved)
+	}
+}
+
+// On an empty store, nothing rises during ColdQuiet, whatever the fetch.
+func TestColdStartQuiet(t *testing.T) {
+	for _, quiet := range []time.Duration{time.Hour, -1} {
+		a := &fakeSource{name: "a", interval: time.Hour}
+		st := &fakeStore{seen: map[string]bool{}, empty: true}
+		var risen atomic.Int32
+		e := New(Options{Sources: []model.Source{a}, Store: st, Clusterer: &fakeClusterer{},
+			OnRisen:   func(evs []model.Event) { risen.Add(int32(len(evs))) },
+			ColdQuiet: quiet, Logf: t.Logf})
+		for range 4 {
+			e.Once(context.Background())
+		}
+		if quiet > 0 && risen.Load() != 0 || quiet < 0 && risen.Load() == 0 {
+			t.Fatalf("quiet %s: risen %d", quiet, risen.Load())
+		}
+	}
+}
+
+// statefulSource counts its fetches in its state.
+type statefulSource struct {
+	fakeSource
+	cursor int
+}
+
+func (s *statefulSource) Fetch(ctx context.Context) ([]model.Article, error) {
+	s.cursor++
+	return s.fakeSource.Fetch(ctx)
+}
+func (s *statefulSource) State() []byte { return fmt.Appendf(nil, `{"cursor":%d}`, s.cursor) }
+func (s *statefulSource) Restore(b []byte) error {
+	var v struct{ Cursor int }
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	s.cursor = v.Cursor
+	return nil
+}
+
+// A stateful source's state is saved after each fetch and given back at the
+// next start; the others are left alone.
+func TestState(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sismo.state.json")
+	run := func() *statefulSource {
+		s := &statefulSource{fakeSource: fakeSource{name: "s", interval: time.Hour}}
+		plain := &fakeSource{name: "plain", interval: time.Hour}
+		e := New(Options{Sources: []model.Source{s, plain}, Store: &fakeStore{seen: map[string]bool{}},
+			Clusterer: &fakeClusterer{}, StateFile: file, Logf: t.Logf})
+		e.Once(context.Background())
+		e.Once(context.Background())
+		return s
+	}
+	if s := run(); s.cursor != 2 {
+		t.Fatalf("first run cursor %d", s.cursor)
+	}
+	if s := run(); s.cursor != 4 {
+		t.Fatalf("second run cursor %d", s.cursor)
+	}
+	data, _ := os.ReadFile(file)
+	if !strings.Contains(string(data), `"cursor": 4`) || strings.Contains(string(data), "plain") {
+		t.Fatalf("state file %s", data)
+	}
+	os.WriteFile(file, []byte("not json"), 0o644) // a broken file: start afresh
+	if s := run(); s.cursor != 2 {
+		t.Fatalf("after a broken file cursor %d", s.cursor)
 	}
 }
