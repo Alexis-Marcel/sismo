@@ -21,7 +21,10 @@ instructions pour toi.
    Noël, budgets locaux, météo, sport courant).
 3. Garde 5 à 10 faits, pas deux fois la même histoire. Pour chacun, `world_compare` : ses titres
    par pays, ses dates (`published`) et les articles à citer.
-4. Pour le premier fait seulement, `world_live` avec son `event_id` et `lang: fr`.
+4. `world_stories` (7 jours) : les histoires qui durent. Un fait qui en continue une se dit
+   « 12ᵉ jour de… » (`day`) ; une histoire suivie hier qui s'éteint (`trend: fading`) se dit en
+   une ligne.
+5. Pour le premier fait seulement, `world_live` avec son `event_id` et `lang: fr`.
 
 ## La page
 
@@ -31,7 +34,8 @@ Réécris la page entière, au format des pages (`page_format`), en français :
 - une section par sujet qui a un fait (Tech et IA, Géopolitique, Politique, Économie), du plus
   important au moins important ;
 - pour chaque fait, un titre court et factuel, puis :
-  - **ce qui s'est passé** : les faits, datés, sans adjectifs ;
+  - **ce qui s'est passé** : les faits, datés, sans adjectifs ; « Nᵉ jour de… » s'il continue
+    une longue histoire ;
   - **pourquoi ça compte** : une ou deux phrases ;
   - **comment on le raconte** : seulement si `world_compare` montre une vraie divergence
     (cadrage, chiffres, responsable désigné), deux ou trois titres traduits, chacun avec son pays ;
@@ -39,6 +43,7 @@ Réécris la page entière, au format des pages (`page_format`), en français :
     `[a1]: https://…`), adresses telles que l'outil les donne, jamais inventées ;
 - sous le premier fait, si une chaîne le montre en direct (`live_now`), un lien
   `[voir le direct](…)` vers son `watch_url` ; sinon rien ;
+- « Ce qui retombe » : en une ligne chacune, les longues histoires qui s'éteignent ;
 - à la fin, « À suivre » : ce qui a un `growth` fort mais n'est pas encore un fait.
 
 Un matin calme a cinq faits, pas dix. Pas de bouton.
