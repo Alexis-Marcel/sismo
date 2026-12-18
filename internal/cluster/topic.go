@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/Alexis-Marcel/sismo/internal/embed"
@@ -81,14 +82,17 @@ func (c *Clusterer) nearestTopic(v []float32) string {
 	return best
 }
 
-// topic picks the event's topic: the topic most hinted by its articles'
-// sources when any hint was given, else the topic most of its articles are
-// closest to. Ties go to the prototype closest to the centroid (the only
+// topic picks the event's topic by the vote of its articles: each votes for
+// the topic it is closest to, and once more for its source's hint (a world
+// news feed hints "geopolitics" for a mudslide; the text says climate). Ties go to the prototype closest to the centroid (the only
 // guide for an event reloaded without its vectors).
 func (c *Clusterer) topic(s *state) string {
-	counts := s.hints
-	if len(counts) == 0 {
-		counts = s.votes
+	counts := maps.Clone(s.votes)
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	for t, n := range s.hints {
+		counts[t] += n
 	}
 	var cands []string
 	most := 0

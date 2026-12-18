@@ -186,8 +186,9 @@ func TestTopicHintVote(t *testing.T) {
 	c := r.art("three", v, "c.example.org", "", "en", t0)
 	a.Topics, b.Topics, c.Topics = []string{"ai"}, []string{"ai", "science"}, []string{"not-a-topic"}
 	r.add(t, a, b, c)
-	if e := r.st.events[r.eventOf(t, "one")]; e.Topic != "ai" {
-		t.Fatalf("topic %q, want the hinted ai", e.Topic)
+	// Three articles read as tech, two hints say ai: the text wins.
+	if e := r.st.events[r.eventOf(t, "one")]; e.Topic != "tech" {
+		t.Fatalf("topic %q, want tech", e.Topic)
 	}
 }
 

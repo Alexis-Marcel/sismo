@@ -3,7 +3,9 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/embed"
@@ -29,8 +31,12 @@ var emptied = time.Unix(0, 0).UTC()
 // reaches the merge threshold, into the older (smaller ID) one. It returns
 // the events that took others in and those emptied.
 func (c *Clusterer) mergeTouched(ctx context.Context, touched map[int64]*state) (gone []*state, err error) {
-	for id := range touched {
+	ids := slices.Sorted(maps.Keys(touched)) // a stable order, for reproducible merges
+	for _, id := range ids {
 		s := touched[id]
+		if s == nil {
+			continue
+		}
 		if c.events[id] != s {
 			continue // already merged away, or not kept
 		}
