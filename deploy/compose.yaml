@@ -3,7 +3,7 @@
 #   (umask 077; openssl rand -hex 32 > mcp_token) && sudo chown 65532:65532 mcp_token
 #   docker compose up -d
 #
-# Over HTTP sismo serves MCP statelessly: a client such as Eriphe hears no notification and
+# Over HTTP sismo serves MCP statelessly: a client hears no notification and
 # polls world://rising (every few minutes: a read of SQLite, no model).
 #
 # Resources, for both services together:
@@ -31,7 +31,10 @@ name: sismo
 
 services:
   sismo:
-    image: ghcr.io/alexis-marcel/sismo:${SISMO_TAG:-latest}
+    # The released image (amd64 and arm64). SISMO_IMAGE points at a fork's own.
+    image: ${SISMO_IMAGE:-ghcr.io/alexis-marcel/sismo}:${SISMO_TAG:-latest}
+    # Or build it from this checkout: uncomment, then `docker compose up -d --build`.
+    # build: ..
     restart: unless-stopped
     depends_on:
       ollama-pull:
@@ -55,7 +58,7 @@ services:
     volumes:
       - sismo-data:/data
     ports:
-      # Behind the bearer token. Bind to 127.0.0.1 when only this machine's Eriphe calls it.
+      # Behind the bearer token. Bind to 127.0.0.1 when only this machine's clients call it.
       - "${SISMO_PORT:-8080}:8080"
     read_only: true
     # SQLite may spill temporary files.

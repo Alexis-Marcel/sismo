@@ -14,30 +14,21 @@ var (
 )
 
 // DefaultFeeds returns the feeds read by default: world news from every
-// continent in French, English, German, Spanish and Italian, French politics
-// and economy, tech and AI, science and climate. Each was checked to answer
+// continent in English, French, German, Spanish and Italian, no country
+// weighing more than its share, then tech and AI, science and climate. Who
+// wants their own country's politics or economy lists them in SISMO_FEEDS_FILE. Each was checked to answer
 // with a valid feed of recent items (December 2026). A feed with no topic is
 // a general front page.
 func DefaultFeeds() []Feed {
 	return []Feed{
 		// France
 		{URL: "https://www.lemonde.fr/international/rss_full.xml", Name: "Le Monde International", Country: "FR", Lang: "fr", Topics: geo},
-		{URL: "https://www.lemonde.fr/politique/rss_full.xml", Name: "Le Monde Politique", Country: "FR", Lang: "fr", Topics: pol},
-		{URL: "https://www.lemonde.fr/economie/rss_full.xml", Name: "Le Monde Économie", Country: "FR", Lang: "fr", Topics: eco},
-		{URL: "https://www.lemonde.fr/pixels/rss_full.xml", Name: "Le Monde Pixels", Country: "FR", Lang: "fr", Topics: tech},
-		{URL: "https://www.lemonde.fr/planete/rss_full.xml", Name: "Le Monde Planète", Country: "FR", Lang: "fr", Topics: climate},
 		{URL: "https://www.france24.com/fr/rss", Name: "France 24", Country: "FR", Lang: "fr", Topics: geo},
 		{URL: "https://www.france24.com/en/rss", Name: "France 24 English", Country: "FR", Lang: "en", Topics: geo},
 		{URL: "https://www.francetvinfo.fr/monde.rss", Name: "franceinfo Monde", Country: "FR", Lang: "fr", Topics: geo},
-		{URL: "https://www.francetvinfo.fr/politique.rss", Name: "franceinfo Politique", Country: "FR", Lang: "fr", Topics: pol},
-		{URL: "https://www.francetvinfo.fr/economie.rss", Name: "franceinfo Économie", Country: "FR", Lang: "fr", Topics: eco},
 		{URL: "https://www.rfi.fr/fr/rss", Name: "RFI", Country: "FR", Lang: "fr", Topics: geo},
 		{URL: "https://www.liberation.fr/arc/outboundfeeds/rss-all/?outputType=xml", Name: "Libération", Country: "FR", Lang: "fr"},
-		{URL: "https://www.lefigaro.fr/rss/figaro_politique.xml", Name: "Le Figaro Politique", Country: "FR", Lang: "fr", Topics: pol},
 		{URL: "https://www.courrierinternational.com/feed/all/rss.xml", Name: "Courrier international", Country: "FR", Lang: "fr", Topics: geo},
-		{URL: "https://www.mediapart.fr/articles/feed", Name: "Mediapart", Country: "FR", Lang: "fr", Topics: pol},
-		{URL: "https://www.bfmtv.com/rss/economie/", Name: "BFM Économie", Country: "FR", Lang: "fr", Topics: eco},
-		{URL: "https://www.latribune.fr/feed.xml", Name: "La Tribune", Country: "FR", Lang: "fr", Topics: eco},
 
 		// Europe
 		{URL: "https://feeds.bbci.co.uk/news/world/rss.xml", Name: "BBC World", Country: "GB", Lang: "en", Topics: geo},
@@ -85,10 +76,7 @@ func DefaultFeeds() []Feed {
 		{URL: "https://www.technologyreview.com/feed/", Name: "MIT Technology Review", Country: "US", Lang: "en", Topics: techAI},
 		{URL: "https://www.theguardian.com/technology/rss", Name: "The Guardian Technology", Country: "GB", Lang: "en", Topics: tech},
 		{URL: "https://feeds.bbci.co.uk/news/technology/rss.xml", Name: "BBC Technology", Country: "GB", Lang: "en", Topics: tech},
-		{URL: "https://next.ink/feed/", Name: "Next", Country: "FR", Lang: "fr", Topics: tech},
-		{URL: "https://www.numerama.com/feed/", Name: "Numerama", Country: "FR", Lang: "fr", Topics: tech},
 		{URL: "https://lwn.net/headlines/rss", Name: "LWN", Country: "US", Lang: "en", Topics: tech},
-		{URL: "https://simonwillison.net/atom/everything/", Name: "Simon Willison", Country: "GB", Lang: "en", Topics: ai},
 		{URL: "https://openai.com/news/rss.xml", Name: "OpenAI", Country: "US", Lang: "en", Topics: ai},
 		{URL: "https://blog.google/technology/ai/rss/", Name: "Google AI", Country: "US", Lang: "en", Topics: ai},
 		{URL: "https://deepmind.google/blog/rss.xml", Name: "Google DeepMind", Country: "GB", Lang: "en", Topics: ai},

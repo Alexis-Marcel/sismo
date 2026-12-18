@@ -5,6 +5,35 @@ Hacker News, arXiv), groups the articles that tell the same story in any languag
 scores each event by how widely and how fast it is covered, and tells its subscribers when one
 rises. An assistant asks it a few questions instead of reading a hundred thousand articles.
 
+It is self-hosted: one small Go binary (or image), one SQLite file, and a multilingual embedding
+model served by a local Ollama or an API. It runs on a home server, a NAS or a laptop, and any MCP
+client can use it: Claude Desktop, Claude Code, or your own assistant ([docs/clients.md](docs/clients.md)).
+
+## Quick start
+
+With Docker Compose (sismo, plus an Ollama sidecar for the embedding model; about 1 GB of RAM, no
+GPU, but a CPU with AVX2: [hardware](docs/embedding-hardware.md)):
+
+```sh
+mkdir sismo && cd sismo
+curl -fsSLO https://raw.githubusercontent.com/Alexis-Marcel/sismo/main/deploy/compose.yaml
+(umask 077; openssl rand -hex 32 > mcp_token) && sudo chown 65532:65532 mcp_token
+docker compose up -d
+open "http://localhost:8080/?token=$(sudo cat mcp_token)"   # the page (xdg-open on Linux)
+```
+
+Then connect an MCP client to `http://<host>:8080/mcp` with the header
+`Authorization: Bearer <the token>`; for Claude Code:
+
+```sh
+claude mcp add --transport http sismo http://localhost:8080/mcp \
+  --header "Authorization: Bearer $(sudo cat mcp_token)"
+```
+
+The first stories appear after the first GDELT pass (15 minutes); nothing is reported rising for
+the first 2 hours. Other clients, an embedding API instead of Ollama, building from source:
+[docs/clients.md](docs/clients.md), [Running](#running), [Configuration](#configuration).
+
 ## How it works
 
 ```
@@ -91,7 +120,7 @@ Topics: `geopolitics`, `politics`, `economy`, `tech`, `ai`, `science`, `climate`
 | `world://today` | the 30 most important events of the last 24 hours, same shape |
 | `world://watch/{name}` | a watch's stories of the last 48 hours (at most 30), the ones just told first, each in the compact shape with `matched`; `{"watch", "updated", "new", "events"}`, `new` the ids of the last notification. **Subscribable**: notified when new stories match |
 
-Over HTTP the server is stateless, as Eriphe's own servers are: a subscriber is sure to hear the
+Over HTTP the server is stateless: a subscriber is sure to hear the
 notifications over stdio only; over HTTP it should also read `world://rising` again every few
 minutes (a read of SQLite, no model).
 
@@ -160,7 +189,7 @@ embedding slows tenfold when the machine is busy. About 1 GB of RAM, no GPU):
 
 ```sh
 cd deploy
-openssl rand -hex 32 > mcp_token && chmod 644 mcp_token
+(umask 077; openssl rand -hex 32 > mcp_token) && sudo chown 65532:65532 mcp_token
 docker compose up -d
 curl -s localhost:8080/healthz
 ```
@@ -199,13 +228,10 @@ claude mcp add sismo -e SISMO_EMBED_URL=http://localhost:11434 \
   -e SISMO_EMBED_MODEL=paraphrase-multilingual -- /path/to/sismo
 ```
 
-### In Eriphe
+### Other clients
 
-Add it in Réglages → Outils as a server of its own (`http://<host>:8080/mcp`, the bearer token),
-reads free and writes on approval (`world_watch` is its only write). A monitor on
-`world://rising`, one on each project's `world://watch/{name}`, and three skills (the world this
-morning, what touches your projects, project ideas) make it Eriphe's watch on the world:
-[docs/eriphe.md](docs/eriphe.md).
+Claude Desktop, other MCP clients, and Eriphe (monitors on `world://rising` and skills built on
+sismo): [docs/clients.md](docs/clients.md).
 
 ## Example
 
@@ -213,7 +239,7 @@ A morning briefing was produced from a real day's data through these tools only:
 to pick the stories, `world_event` for sources and dates, `world_compare` for how each country frames them. It held 10 facts across tech,
 geopolitics, politics and economy, each with what happened, why it matters, and, where outlets
 diverged, the headlines of each country side by side, with links to the articles. The skill that
-writes it is [docs/skills/le-monde-ce-matin](docs/skills/le-monde-ce-matin/SKILL.md).
+writes it is [docs/eriphe/skills/le-monde-ce-matin](docs/eriphe/skills/le-monde-ce-matin/SKILL.md).
 
 ## Development
 
@@ -241,4 +267,26 @@ go run ./internal/cluster/cmd/clustereval -db run/sismo.db \
 `engine`, `story` (storylines), `watch` (watches), `news` (words, folding, syndicated copies,
 durations, shared by the others), `live` (live TV channels), `mcpserver` and `web` (the page).
 Each package's doc comment says what it does. A tag `vX.Y.Z` publishes
-`ghcr.io/alexis-marcel/sismo` for amd64 and arm64.
+`ghcr.io/<owner>/sismo` for amd64 and arm64 ([.github/workflows/release.yml](.github/workflows/release.yml)).
+How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md); security problems: [SECURITY.md](SECURITY.md).
+
+## Data sources and attribution
+
+sismo keeps headlines, links, dates and outlet names, never an article's body, and the page and
+the tools always link to the original article. Each source keeps its own terms:
+
+- **GDELT** (the GDELT Project's Global Knowledge Graph): free for any use, research or
+  commercial, with attribution: cite the GDELT Project and link to <https://www.gdeltproject.org/>.
+- **RSS/Atom feeds**: each outlet's headlines and links, as their feeds publish them, for
+  personal use; the built-in list is in `internal/source/feeds.go`, and `SISMO_FEEDS_FILE`
+  replaces it. Do not republish the full text of an outlet's articles.
+- **Hacker News** (the official Firebase API) and **arXiv** (its RSS; "Thank you to arXiv for use
+  of its open access interoperability"): titles and links only.
+- **YouTube**: the live channels are shown with YouTube's own embedded player
+  (`youtube-nocookie.com`), under YouTube's terms; sismo stores no video.
+
+Whoever runs a public instance is responsible for respecting these terms where they serve it.
+
+## License
+
+[Apache License 2.0](LICENSE).
