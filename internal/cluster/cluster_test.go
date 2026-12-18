@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alexis-Marcel/sismo/internal/embed"
 	"github.com/Alexis-Marcel/sismo/internal/model"
 )
 
@@ -295,5 +296,24 @@ func TestSameLanguageBar(t *testing.T) {
 	}
 	if r.eventOf(t, "c") != r.eventOf(t, "a") {
 		t.Fatal("c should join a's event across languages at 0.85")
+	}
+}
+
+func TestSyndicatedCopiesCountOnce(t *testing.T) {
+	st := newFakeStore()
+	c := New(st, embed.NewHash(256), Options{})
+	now := time.Now()
+	in := []model.Article{
+		{URL: "https://a.example.org/1", Title: "Storm hits the coast, thousands without power", Source: "a.example.org", Published: now},
+		{URL: "https://b.example.org/1", Title: "Storm hits the coast, thousands without power", Source: "b.example.org", Published: now},
+		{URL: "https://c.example.org/1", Title: "Storm hits the coast; thousands without power!", Source: "c.example.org", Published: now},
+	}
+	arts, _ := st.AddArticles(context.Background(), in)
+	changed, _, err := c.Add(context.Background(), arts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 1 || changed[0].Articles != 3 || changed[0].Sources != 1 {
+		t.Fatalf("got %+v, want one event of 3 articles and 1 source", changed)
 	}
 }

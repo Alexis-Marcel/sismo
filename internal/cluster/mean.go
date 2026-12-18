@@ -1,0 +1,127 @@
+package cluster
+
+import (
+	"math"
+
+	"github.com/Alexis-Marcel/sismo/internal/embed"
+)
+
+// Sentence models put every text in a narrow cone, and each language in a
+// narrower one: the mean of many unrelated headlines is far from zero, two
+// unrelated headlines of one language score high, and texts the model barely
+// understands (a one-word title, an outlet's name, a language it hardly
+// knows) sit close to the mean and so close to each other: 0.75 to 0.84 for
+// "Χαμός - ΤΑ ΝΕΑ", "Darko Lazić o Bariču" and "Respublika - Naujienų ir
+// žinių portalas". Such hubs gathered unrelated local news of a dozen
+// countries into one event.
+//
+// The clusterer therefore compares vectors once their language's mean is
+// removed (the mean of every article when the language has too few):
+// unrelated texts drop (0.84 to 0.74 with the global mean alone) while one
+// story told in two languages keeps its score (the same quake in French and
+// Japanese, 0.88 then 0.87). An article whose raw direction is mostly the
+// global mean's is generic: it says little the model can tell apart, and it
+// neither joins nor gathers an event.
+
+// meanMin is how many vectors a mean needs before it is used.
+const meanMin = 100
+
+// genericHub is the cosine with the mean direction from which an article is
+// generic. Headlines of real stories measured 0 to 0.4, outlet frames and
+// one-word titles 0.55 to 0.75.
+const genericHub = 0.5
+
+// mean is a running mean of unit vectors.
+type mean struct {
+	sum []float64
+	n   int
+}
+
+func (m *mean) add(v []float32) {
+	if len(m.sum) != len(v) {
+		m.sum, m.n = make([]float64, len(v)), 0
+	}
+	for i, x := range v {
+		m.sum[i] += float64(x)
+	}
+	m.n++
+}
+
+// vec is the mean, nil while it has fewer than meanMin vectors.
+func (m *mean) vec() []float32 {
+	if m.n < meanMin {
+		return nil
+	}
+	out := make([]float32, len(m.sum))
+	for i, x := range m.sum {
+		out[i] = float32(x / float64(m.n))
+	}
+	return out
+}
+
+// space centres the vectors the clusterer compares.
+type space struct {
+	all   mean
+	langs map[string]*mean
+	mus   map[string][]float32 // the means in use, set by update; "" is the global one
+}
+
+// add records the raw unit vector of an article of that language.
+func (sp *space) add(v []float32, lang string) {
+	if sp.langs == nil {
+		sp.langs = map[string]*mean{}
+	}
+	sp.all.add(v)
+	if lang != "" {
+		m := sp.langs[lang]
+		if m == nil {
+			m = &mean{}
+			sp.langs[lang] = m
+		}
+		m.add(v)
+	}
+}
+
+// update recomputes the means in use from what was added.
+func (sp *space) update() {
+	sp.mus = map[string][]float32{}
+	if mu := sp.all.vec(); mu != nil {
+		sp.mus[""] = mu
+	}
+	for l, m := range sp.langs {
+		if mu := m.vec(); mu != nil {
+			sp.mus[l] = mu
+		}
+	}
+}
+
+// center returns the unit vector of v minus its language's mean (the global
+// mean when the language has too few vectors), v itself without any mean.
+func (sp *space) center(v []float32, lang string) []float32 {
+	mu, ok := sp.mus[lang]
+	if !ok {
+		mu = sp.mus[""]
+	}
+	if len(mu) != len(v) {
+		return v
+	}
+	out := make([]float32, len(v))
+	for i, x := range v {
+		out[i] = x - mu[i]
+	}
+	return embed.Normalize(out)
+}
+
+// generic reports whether a raw unit vector points mostly along the global mean.
+func (sp *space) generic(v []float32) bool {
+	mu := sp.mus[""]
+	if len(mu) != len(v) {
+		return false
+	}
+	var d, n float64
+	for i, x := range v {
+		d += float64(x) * float64(mu[i])
+		n += float64(mu[i]) * float64(mu[i])
+	}
+	return n > 0 && d/math.Sqrt(n) >= genericHub
+}
