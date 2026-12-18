@@ -110,6 +110,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		wg.Go(func() { e.loop(ctx, s) })
 	}
 	wg.Go(func() { e.pruneLoop(ctx) })
+	if r, ok := e.o.Clusterer.(Refresher); ok {
+		wg.Go(func() { e.refreshLoop(ctx, r) })
+	}
 	wg.Wait()
 	return ctx.Err()
 }
@@ -222,6 +225,32 @@ func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article) (fres
 	}
 	e.pending = nil
 	return fresh, changed, risen, nil
+}
+
+// Refresher is a Clusterer whose scores decay with time: Refresh rescores the
+// active events and saves those that moved.
+type Refresher interface {
+	Refresh(ctx context.Context) ([]model.Event, error)
+}
+
+// refreshLoop rescores the active events every few minutes, so a story that
+// stopped being covered sinks even when nothing new arrives.
+func (e *Engine) refreshLoop(ctx context.Context, r Refresher) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			e.ingest.Lock()
+			_, err := r.Refresh(ctx)
+			e.ingest.Unlock()
+			if err != nil {
+				e.o.Logf("refresh error=%q", err.Error())
+			}
+		}
+	}
 }
 
 func (e *Engine) pruneLoop(ctx context.Context) {
