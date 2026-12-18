@@ -310,7 +310,8 @@ func (s *Store) CountEvents(ctx context.Context, since time.Time) (int, error) {
 }
 
 // EventsByID returns the events of these ids that exist, without centroids
-// nor articles, in no given order. It is not part of model.Store.
+// nor articles, in no given order; an event merged into another (emptied, last
+// seen at the epoch) no longer does. It is not part of model.Store.
 func (s *Store) EventsByID(ctx context.Context, ids []int64) ([]model.Event, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -319,7 +320,7 @@ func (s *Store) EventsByID(ctx context.Context, ids []int64) ([]model.Event, err
 	if err != nil {
 		return nil, err
 	}
-	return s.queryEvents(ctx, false, `SELECT `+eventCols+` FROM events WHERE id IN (SELECT value FROM json_each(?))`, string(raw))
+	return s.queryEvents(ctx, false, `SELECT `+eventCols+` FROM events WHERE id IN (SELECT value FROM json_each(?)) AND last_seen > 0`, string(raw))
 }
 
 // Event returns one event (centroid included) and its articles, the earliest first.

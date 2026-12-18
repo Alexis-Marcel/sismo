@@ -278,6 +278,12 @@ func TestWorldEvent(t *testing.T) {
 	if e := c.call("world_event", map[string]any{"id": 42}, &out); !strings.Contains(e, "no event 42 (it may have been pruned)") {
 		t.Fatalf("missing event: %q", e)
 	}
+	w := world()
+	w.events = append(w.events, model.Event{ID: 43, Title: "Summit, merged", FirstSeen: time.Unix(0, 0), LastSeen: time.Unix(0, 0)})
+	_, c = connect(t, w, nil)
+	if e := c.call("world_event", map[string]any{"id": 43}, &out); !strings.Contains(e, "merged into another") {
+		t.Fatalf("merged event: %q", e)
+	}
 }
 
 func TestWorldCompare(t *testing.T) {

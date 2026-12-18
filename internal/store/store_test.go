@@ -416,6 +416,14 @@ func TestCountEventsAndEventsByID(t *testing.T) {
 	if evs, err := s.EventsByID(ctx, nil); err != nil || evs != nil {
 		t.Fatalf("no ids: %v, %v", evs, err)
 	}
+	// An event merged into another (emptied at the epoch) is gone.
+	merged := model.Event{Title: "merged", FirstSeen: time.Unix(0, 0), LastSeen: time.Unix(0, 0)}
+	if err := s.SaveEvent(ctx, &merged); err != nil {
+		t.Fatal(err)
+	}
+	if evs, err := s.EventsByID(ctx, []int64{merged.ID}); err != nil || len(evs) != 0 {
+		t.Fatalf("merged event listed: %+v, %v", evs, err)
+	}
 }
 
 // Activity counts the articles by step, the events and the outlet countries.
