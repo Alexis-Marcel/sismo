@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/news"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
 
@@ -152,8 +153,10 @@ func (s *Store) migrate() error {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// NormTitle is the title used to find duplicates: lowercase, punctuation
-// dropped (dashes become spaces), spaces collapsed.
+// NormTitle is the title used to find duplicates of one outlet: lowercase,
+// punctuation dropped (dashes become spaces), spaces collapsed. It is stored
+// in a unique index, so it must not change; it is stricter than
+// news.CopyKey, which finds the copies of a headline across outlets.
 func NormTitle(t string) string {
 	var b strings.Builder
 	for _, r := range t {
@@ -351,9 +354,7 @@ func (s *Store) Search(ctx context.Context, words string, since time.Time, limit
 // word is quoted, so the user's text never reads as FTS syntax.
 func ftsQuery(words string) string {
 	var terms []string
-	for _, w := range strings.FieldsFunc(words, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
+	for _, w := range news.Words(words) {
 		terms = append(terms, `"`+w+`"`)
 	}
 	return strings.Join(terms, " ")
@@ -378,6 +379,52 @@ func (s *Store) Prune(ctx context.Context, before time.Time) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// Pulse is the world's activity since a time.
+type Pulse struct {
+	Counts    []int // articles published in each step, the oldest first
+	Events    int   // events seen
+	Rising    int   // of which rising
+	Countries int   // distinct outlet countries of the articles
+}
+
+// Activity counts the articles published in each of steps steps of step since
+// then, the events seen since then and the countries of the outlets. It is
+// not part of model.Store: the web page asks for it.
+func (s *Store) Activity(ctx context.Context, since time.Time, step time.Duration, steps int) (Pulse, error) {
+	var p Pulse
+	from := ms(since)
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(rising), 0) FROM events WHERE last_seen >= ?`, from).
+		Scan(&p.Events, &p.Rising); err != nil {
+		return p, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT country) FROM articles WHERE published >= ? AND country != ''`, from).
+		Scan(&p.Countries); err != nil {
+		return p, err
+	}
+	w := step.Milliseconds()
+	if w <= 0 || steps <= 0 {
+		return p, fmt.Errorf("store: activity: bad step %s or steps %d", step, steps)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT (published - ?) / ?, COUNT(*) FROM articles
+		WHERE published >= ? AND published < ? GROUP BY 1`, from, w, from, from+w*int64(steps))
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	p.Counts = make([]int, steps)
+	for rows.Next() {
+		var i int64
+		var n int
+		if err := rows.Scan(&i, &n); err != nil {
+			return p, err
+		}
+		if i >= 0 && i < int64(steps) {
+			p.Counts[i] = n
+		}
+	}
+	return p, rows.Err()
 }
 
 const articleCols = `id, url, title, summary, source, country, lang, origin, topics, places, published, fetched, event_id`

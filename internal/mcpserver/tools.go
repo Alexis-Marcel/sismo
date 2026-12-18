@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/store"
 )
 
 // --- Inputs and outputs ---
@@ -191,8 +192,11 @@ func (s *Server) event(ctx context.Context, id int64) (model.Event, []model.Arti
 		return model.Event{}, nil, errors.New("give the id of an event, from world_events or world_search")
 	}
 	e, arts, err := s.st.Event(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return e, nil, fmt.Errorf("no event %d (it may have been pruned)", id)
+	}
 	if err != nil {
-		return e, nil, fmt.Errorf("no event %d (it may have been pruned): %w", id, err)
+		return e, nil, fmt.Errorf("event %d: %w", id, err)
 	}
 	return e, arts, nil
 }

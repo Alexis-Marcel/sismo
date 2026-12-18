@@ -15,9 +15,7 @@
 package web
 
 import (
-	"cmp"
 	"context"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -26,10 +24,10 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/news"
 	"github.com/Alexis-Marcel/sismo/internal/store"
 )
 
@@ -42,17 +40,11 @@ const Step = 15 * time.Minute
 // Window is how far back the page looks.
 const Window = 24 * time.Hour
 
-const cookieName = "sismo_token"
-
 // Pulse is the world's activity since a time.
-type Pulse struct {
-	Counts    []int // articles published in each step, the oldest first
-	Events    int   // events seen
-	Rising    int   // of which rising
-	Countries int   // distinct outlet countries of the articles
-}
+type Pulse = store.Pulse
 
-// Activity measures the pulse since then, in steps of step.
+// Activity measures the pulse since then, in steps of step; *store.Store
+// does.
 type Activity interface {
 	Activity(ctx context.Context, since time.Time, step time.Duration, steps int) (Pulse, error)
 }
@@ -77,45 +69,6 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /api/event/{id}", o.event)
 	mux.HandleFunc("GET /api/activity", o.activity)
 	return o.auth(mux)
-}
-
-// auth lets in a request carrying the token as a bearer or as the cookie;
-// GET /?token=... sets the cookie and redirects to a URL without it.
-func (o Options) auth(next http.Handler) http.Handler {
-	if o.Token == "" {
-		return next
-	}
-	ok := func(s string) bool { return subtle.ConstantTimeCompare([]byte(s), []byte(o.Token)) == 1 }
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if t := r.URL.Query().Get("token"); t != "" && r.Method == http.MethodGet {
-			if !ok(t) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
-			http.SetCookie(w, &http.Cookie{
-				Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: secure,
-				SameSite: http.SameSiteLaxMode, MaxAge: 365 * 24 * 3600,
-			})
-			q := r.URL.Query()
-			q.Del("token")
-			u := *r.URL
-			u.RawQuery = q.Encode()
-			http.Redirect(w, r, u.RequestURI(), http.StatusSeeOther)
-			return
-		}
-		if b, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); found && ok(b) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if c, err := r.Cookie(cookieName); err == nil && ok(c.Value) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte("sismo: open this page once as /?token=<MCP_TOKEN>\n"))
-	})
 }
 
 // eventJSON is an event as the page shows it.
@@ -213,45 +166,19 @@ func (o Options) event(w http.ResponseWriter, r *http.Request) {
 // first and unknown last; within a country one headline per outlet comes
 // before the second of any, the newest first.
 func groups(arts []model.Article) []group {
-	idx := map[string][]model.Article{}
-	for _, a := range arts {
-		idx[a.Country] = append(idx[a.Country], a)
-	}
-	keys := make([]string, 0, len(idx))
-	for k := range idx {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b string) int {
-		if (a == "") != (b == "") {
-			if a == "" {
-				return 1
-			}
-			return -1
-		}
-		return cmp.Or(cmp.Compare(len(idx[b]), len(idx[a])), strings.Compare(a, b))
-	})
-	out := make([]group, 0, len(keys))
-	for _, k := range keys {
-		list := slices.Clone(idx[k])
+	var out []group
+	for _, grp := range news.ByCountry(arts) {
+		list := slices.Clone(grp.Articles)
 		slices.SortStableFunc(list, func(a, b model.Article) int { return b.Published.Compare(a.Published) })
-		seen := map[string]bool{}
-		var first, rest []model.Article
-		for _, a := range list {
-			if seen[a.Source] {
-				rest = append(rest, a)
-				continue
-			}
-			seen[a.Source] = true
-			first = append(first, a)
-		}
-		g := group{Country: k, Outlets: len(seen), Headlines: []headline{}}
-		for _, a := range append(first, rest...) {
-			if len(g.Headlines) == maxPerCountry {
-				break
-			}
+		list = news.OutletsFirst(list)
+		g := group{Country: grp.Country, Outlets: grp.Outlets, Headlines: make([]headline, 0, min(len(list), maxPerCountry))}
+		for _, a := range list[:min(len(list), maxPerCountry)] {
 			g.Headlines = append(g.Headlines, headline{Title: a.Title, URL: a.URL, Outlet: a.Source, Lang: a.Lang, Published: a.Published})
 		}
 		out = append(out, g)
+	}
+	if out == nil {
+		out = []group{}
 	}
 	return out
 }

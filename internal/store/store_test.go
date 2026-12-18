@@ -417,3 +417,37 @@ func TestCountEventsAndEventsByID(t *testing.T) {
 		t.Fatalf("no ids: %v, %v", evs, err)
 	}
 }
+
+// Activity counts the articles by step, the events and the outlet countries.
+func TestActivity(t *testing.T) {
+	s, _ := open(t)
+	now := time.Date(2026, 3, 1, 12, 7, 0, 0, time.UTC)
+	step := 15 * time.Minute
+	since := now.Truncate(step).Add(-time.Hour)
+	var arts []model.Article
+	for i, d := range []time.Duration{-time.Minute, 0, time.Minute, 16 * time.Minute, 50 * time.Minute, 2 * time.Hour} {
+		a := art(i, "example.org", fmt.Sprintf("title %d", i), since.Add(d))
+		a.Country = []string{"FR", "DE"}[i%2]
+		arts = append(arts, a)
+	}
+	if _, err := s.AddArticles(ctx, arts); err != nil {
+		t.Fatal(err)
+	}
+	ev := model.Event{Title: "e", LastSeen: now, Rising: true}
+	if err := s.SaveEvent(ctx, &ev); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Activity(ctx, since, step, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Events != 1 || p.Rising != 1 || p.Countries != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if got := p.Counts; len(got) != 4 || got[0] != 2 || got[1] != 1 || got[2] != 0 || got[3] != 1 {
+		t.Fatal(got)
+	}
+	if _, err := s.Activity(ctx, since, 0, 4); err == nil {
+		t.Fatal("zero step accepted")
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/news"
 )
 
 // eventOut is an event in full (detail): no centroid, short lists.
@@ -159,13 +160,13 @@ func headline(e model.Event, arts []model.Article) (model.Article, bool) {
 	if len(arts) == 0 {
 		return model.Article{}, false
 	}
-	title := normTitle(e.Title)
+	title := news.CopyKey(e.Title)
 	var best, other model.Article
 	for _, a := range arts {
 		if a.Published.After(best.Published) || best.URL == "" {
 			best = a
 		}
-		if normTitle(a.Title) != title && (a.Published.After(other.Published) || other.URL == "") {
+		if news.CopyKey(a.Title) != title && (a.Published.After(other.Published) || other.URL == "") {
 			other = a
 		}
 	}
@@ -238,60 +239,19 @@ type countryGroup[T any] struct {
 	Items    []T    `json:"items"`
 }
 
-// byCountry groups articles by outlet country, the most covering first. In
-// each group the copies of one headline (syndicated articles) show once, with
-// their count; each group shows at most perCountry headlines (one per outlet
-// first), at most total in all.
+// byCountry groups articles by outlet country, the most covering first, ?? for
+// unknown and last. In each group the copies of one headline (syndicated
+// articles) show once, with their count; each group shows at most perCountry
+// headlines (one per outlet first), at most total in all.
 func byCountry[T any](arts []model.Article, perCountry, total int, show func(a model.Article, copies int) T) (groups []countryGroup[T], shown int) {
-	idx := map[string][]model.Article{}
-	var keys []string
-	for _, a := range arts {
-		c := cmp.Or(a.Country, "??")
-		if _, ok := idx[c]; !ok {
-			keys = append(keys, c)
-		}
-		idx[c] = append(idx[c], a)
-	}
-	slices.SortStableFunc(keys, func(a, b string) int {
-		if a == "??" {
-			return 1 // unknown last
-		}
-		if b == "??" {
-			return -1
-		}
-		if c := cmp.Compare(len(idx[b]), len(idx[a])); c != 0 {
-			return c
-		}
-		return strings.Compare(a, b)
-	})
-	for _, c := range keys {
-		list := idx[c]
-		copies := map[string]int{}
-		outlets := map[string]bool{}
-		var uniq []model.Article
-		for _, a := range list {
-			outlets[a.Source] = true
-			t := normTitle(a.Title)
-			if copies[t]++; copies[t] == 1 {
-				uniq = append(uniq, a)
-			}
-		}
-		seen := map[string]bool{}
-		var first, rest []model.Article
-		for _, a := range uniq {
-			if seen[a.Source] {
-				rest = append(rest, a)
-				continue
-			}
-			seen[a.Source] = true
-			first = append(first, a)
-		}
-		g := countryGroup[T]{Country: c, Articles: len(list), Outlets: len(outlets), Items: []T{}}
-		for _, a := range append(first, rest...) {
+	for _, grp := range news.ByCountry(arts) {
+		uniq, copies := news.Uniq(grp.Articles)
+		g := countryGroup[T]{Country: cmp.Or(grp.Country, "??"), Articles: len(grp.Articles), Outlets: grp.Outlets, Items: []T{}}
+		for _, a := range news.OutletsFirst(uniq) {
 			if len(g.Items) == perCountry || shown == total {
 				break
 			}
-			n := copies[normTitle(a.Title)]
+			n := copies[news.CopyKey(a.Title)]
 			if n < 2 {
 				n = 0
 			}
@@ -312,12 +272,7 @@ func parseSince(s string, now time.Time, def time.Duration) (time.Time, error) {
 	if s == "" {
 		return now.Add(-def), nil
 	}
-	if d, ok := strings.CutSuffix(s, "d"); ok {
-		if n, err := strconv.ParseFloat(d, 64); err == nil && n > 0 {
-			return now.Add(-time.Duration(n * 24 * float64(time.Hour))), nil
-		}
-	}
-	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+	if d, err := news.ParseDuration(s); err == nil {
 		return now.Add(-d), nil
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
@@ -339,11 +294,12 @@ func checkTopic(t string) (string, error) {
 
 func country(c string) string { return strings.ToUpper(strings.TrimSpace(c)) }
 
-func limit(n, def, max int) int {
+// limit is n, def when not given, at most most.
+func limit(n, def, most int) int {
 	if n <= 0 {
 		return def
 	}
-	return min(n, max)
+	return min(n, most)
 }
 
 func stamp(t time.Time) string {

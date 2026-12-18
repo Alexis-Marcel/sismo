@@ -105,18 +105,6 @@ func (c *Checker) Check(ctx context.Context, chs []Channel) {
 	wg.Wait()
 }
 
-// Run checks every channel of the table now and then every TTL, until ctx ends.
-func (c *Checker) Run(ctx context.Context) {
-	for {
-		c.Check(ctx, Channels)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(c.o.TTL):
-		}
-	}
-}
-
 // The page is the size of a YouTube watch page (about 1.5 MB); read no more.
 const maxPage = 4 << 20
 

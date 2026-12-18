@@ -87,37 +87,33 @@ func (s *Server) Risen(events []model.Event) {
 
 // briefs lists events in their short shape.
 func (s *Server) briefs(ctx context.Context, q model.EventQuery) ([]eventBrief, error) {
-	evs, err := s.st.Events(ctx, q)
-	if err != nil {
-		return nil, err
-	}
 	now := s.now()
-	out := make([]eventBrief, 0, len(evs))
-	for _, e := range evs {
-		_, arts, err := s.st.Event(ctx, e.ID)
-		if err != nil {
-			arts = nil
-		}
-		out = append(out, briefOf(e, arts, now))
-	}
-	return out, nil
+	return eachEvent(ctx, s, q, func(e model.Event, arts []model.Article) eventBrief { return briefOf(e, arts, now) })
 }
 
 // eventsDetail lists events in their full shape, each with a few headlines.
 func (s *Server) eventsDetail(ctx context.Context, q model.EventQuery) ([]eventOut, error) {
+	return eachEvent(ctx, s, q, func(e model.Event, arts []model.Article) eventOut {
+		eo := s.detailOf(e, arts)
+		eo.Headlines = sample(arts, 3)
+		return eo
+	})
+}
+
+// eachEvent shows each event the query selects with its articles (none when
+// they cannot be read: the event still shows).
+func eachEvent[T any](ctx context.Context, s *Server, q model.EventQuery, show func(model.Event, []model.Article) T) ([]T, error) {
 	evs, err := s.st.Events(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]eventOut, 0, len(evs))
+	out := make([]T, 0, len(evs))
 	for _, e := range evs {
 		_, arts, err := s.st.Event(ctx, e.ID)
 		if err != nil {
 			arts = nil
 		}
-		eo := s.detailOf(e, arts)
-		eo.Headlines = sample(arts, 3)
-		out = append(out, eo)
+		out = append(out, show(e, arts))
 	}
 	return out, nil
 }
