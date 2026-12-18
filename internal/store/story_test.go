@@ -101,4 +101,11 @@ func TestStoryEntriesLeaveMergedEvents(t *testing.T) {
 	if _, es, err := s.Storyline(ctx, l.ID); err != nil || len(es) != 1 || es[0].EventID != keep.ID {
 		t.Fatalf("storyline: %v %+v", err, es)
 	}
+	// Pruning drops the emptied event first: its entry must not come back.
+	if err := s.Prune(ctx, now.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, es, err := s.Storyline(ctx, l.ID); err != nil || len(es) != 1 || es[0].EventID != keep.ID {
+		t.Fatalf("storyline after prune: %v %+v", err, es)
+	}
 }

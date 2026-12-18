@@ -389,6 +389,17 @@ func ftsQuery(words string) string {
 func (s *Store) Prune(ctx context.Context, before time.Time) error {
 	t := ms(before)
 	return s.writeTx(ctx, func(tx conn) error {
+		// Storylines outlive events, but not the events merged into another:
+		// their entries go before the emptied events that mark them do.
+		var stories int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'story_events'`).Scan(&stories); err != nil {
+			return err
+		}
+		if stories > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM story_events WHERE event_id IN (SELECT id FROM events WHERE last_seen = 0)`); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE last_seen < ?`, t); err != nil {
 			return err
 		}
