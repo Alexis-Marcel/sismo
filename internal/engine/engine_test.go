@@ -371,3 +371,24 @@ func TestState(t *testing.T) {
 		t.Fatalf("after a broken file cursor %d", s.cursor)
 	}
 }
+
+// A restart within a cold start's quiet hours stays quiet: the stories are
+// still only new to us.
+func TestColdQuietSurvivesRestart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sismo.state.json")
+	var risen atomic.Int32
+	run := func(empty bool) {
+		s := &statefulSource{fakeSource: fakeSource{name: "s", interval: time.Hour}}
+		e := New(Options{Sources: []model.Source{s}, Store: &fakeStore{seen: map[string]bool{}, empty: empty},
+			Clusterer: &fakeClusterer{}, StateFile: file, ColdQuiet: time.Hour, Logf: t.Logf,
+			OnRisen: func(evs []model.Event) { risen.Add(int32(len(evs))) }})
+		for range 4 {
+			e.Once(context.Background())
+		}
+	}
+	run(true)
+	run(false)
+	if risen.Load() != 0 {
+		t.Fatalf("risen %d after a restart within the quiet hours", risen.Load())
+	}
+}

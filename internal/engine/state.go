@@ -6,13 +6,23 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
 )
 
 // stateFile is the content of Options.StateFile: each stateful source's
-// state, by source name, as the JSON the source gave.
+// state, by source name, as the JSON the source gave, and the engine's own
+// under engineKey.
 type stateFile map[string]json.RawMessage
+
+// engineKey holds the engine's state: the end of a cold start's quiet hours,
+// so a restart within them stays quiet.
+const engineKey = "_engine"
+
+type engineState struct {
+	QuietTill time.Time `json:"quiet_till,omitzero"`
+}
 
 func (e *Engine) readStates() (stateFile, error) {
 	data, err := os.ReadFile(e.o.StateFile)
@@ -38,6 +48,11 @@ func (e *Engine) restoreState() {
 	if err != nil {
 		e.o.Logf("state %s error=%q: starting afresh", e.o.StateFile, err.Error())
 		return
+	}
+	var es engineState
+	if json.Unmarshal(sf[engineKey], &es) == nil && time.Now().Before(es.QuietTill) {
+		e.quietTill = es.QuietTill
+		e.o.Logf("restart within a cold start: nothing reported rising until %s", e.quietTill.Format(time.TimeOnly))
 	}
 	for _, s := range e.o.Sources {
 		st, ok := s.(Stateful)
@@ -69,6 +84,11 @@ func (e *Engine) saveState(s model.Source) {
 		return
 	}
 	sf[s.Name()] = state
+	if time.Now().Before(e.quietTill) {
+		sf[engineKey], _ = json.Marshal(engineState{QuietTill: e.quietTill})
+	} else {
+		delete(sf, engineKey)
+	}
 	if err := writeAtomic(e.o.StateFile, sf); err != nil {
 		e.o.Logf("state %s error=%q", e.o.StateFile, err.Error())
 	}

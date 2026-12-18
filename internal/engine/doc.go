@@ -6,7 +6,8 @@
 //
 // Rising means growing now, not new to us: a source's first fetch after a
 // start (a backlog) reports nothing rising, and after a start on an empty
-// store nothing rises for the first hours, its stored flags cleared too. An
+// store nothing rises for the first hours (a restart within them included),
+// its stored flags cleared too. An
 // event muted then is reported later if it still rises.
 //
 // Sources that implement Stateful keep their state (a cursor, the validators
