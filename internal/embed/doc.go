@@ -7,6 +7,13 @@
 // language. Every vector returned is L2-normalised, so a dot product is a
 // cosine similarity.
 //
+// The HTTP embedder fails fast when its server is away (a sleeping machine of
+// the LAN, say): it gives up connecting after DialTimeout (3 seconds), and
+// after a failure it stops calling the server for 30 seconds, doubled at each
+// failure in a row up to 10 minutes (WithBreaker), failing at once with
+// ErrUnavailable meanwhile. It logs one line when the server goes down and one
+// when it is back. The caller keeps its texts for later (see engine).
+//
 // The recommended model is paraphrase-multilingual on Ollama: it separates
 // "same story in another language" from "another story on the same subject"
 // best on short headlines (see cluster.DefaultThreshold) and is fast. On a
@@ -19,4 +26,5 @@
 //	PARAMETER num_thread 6
 //
 // (ollama create sismo-embed -f Modelfile, then use the model "sismo-embed").
+// Which machines can keep up with the world feed: docs/embedding-hardware.md.
 package embed
