@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sismo · the world's seismograph</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 8h3l2-5 3 10 2-5h4' fill='none' stroke='%23c8d3dc' stroke-width='1.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 3 10 2-5h4"/></svg>
+    <span class="name">SISMO</span>
+    <span class="sub">The world's seismograph</span>
+  </div>
+  <dl class="figures">
+    <div><dt>Stories · 24 h</dt><dd id="f-events">—</dd></div>
+    <div><dt>Articles · 24 h</dt><dd id="f-articles">—</dd></div>
+    <div><dt>Rising</dt><dd id="f-rising" class="warm">—</dd></div>
+    <div><dt>Outlet countries</dt><dd id="f-countries">—</dd></div>
+    <div class="clock"><dt id="f-date">—</dt><dd id="f-time">—</dd></div>
+  </dl>
+</header>
+
+<main>
+  <section class="map" aria-label="World map of the stories">
+    <svg id="map" role="img" aria-label="Stories by country"></svg>
+    <div class="legend">
+      <span><i class="dot"></i>One story, on the country it is about</span>
+      <span><i class="dot big"></i>Size: coverage score</span>
+      <span><i class="dot warm"></i>Rising</span>
+      <span id="unplaced" class="muted"></span>
+    </div>
+    <div id="tip" class="tip" hidden></div>
+  </section>
+
+  <aside class="panel">
+    <div id="list-view">
+      <div class="panel-head">
+        <h2>Top stories</h2>
+        <span class="muted" id="updated"></span>
+      </div>
+      <nav id="topics" class="topics" aria-label="Topic"></nav>
+      <ol id="list" class="list"></ol>
+    </div>
+    <div id="detail-view" hidden>
+      <button id="back" class="back" type="button">← Top stories</button>
+      <article id="detail"></article>
+    </div>
+  </aside>
+</main>
+
+<footer class="strip" aria-label="Activity">
+  <div class="strip-head">
+    <span class="label">Activity</span>
+    <span class="muted">articles published per 15 minutes · last 24 hours</span>
+    <span class="now" id="strip-now"></span>
+  </div>
+  <svg id="seismo" preserveAspectRatio="none"></svg>
+  <div class="ticks" id="ticks"></div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
