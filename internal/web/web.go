@@ -1,14 +1,19 @@
 // Package web serves sismo's own page: the world's seismograph, a calm
 // operations-room display of what the world is covering right now. The page
-// (static files embedded in the binary, no CDN, no external request) shows a
-// world map with each recent event placed on the country it is about, the top
-// events ranked, an event's headlines grouped by outlet country, and a strip
-// of the articles read per 15 minutes over the last day. It polls three small
-// JSON endpoints, read-only on the store:
+// (static files embedded in the binary, no CDN; the browser reaches out only
+// when the user clicks "Watch live") shows a world map with each recent event
+// placed on the country it is about, the top events ranked, the storylines
+// followed over days with their timeline, an event's headlines grouped by
+// outlet country with the best live TV channel to watch it on, and a strip of
+// the articles read per 15 minutes over the last day. It reads small JSON
+// endpoints, read-only on the store:
 //
 //	GET /api/events     the events of the last 24 hours, the highest score first
 //	GET /api/event/{id} one event and its headlines, grouped by outlet country
 //	GET /api/activity   articles published per 15 minutes over the last 24 hours
+//	GET /api/stories    the storylines of the last 7 days, the most active first
+//	GET /api/story/{id} one storyline and its timeline, by day
+//	GET /api/live/{id}  the live TV channels to watch an event on, checked on demand
 //
 // When a token is set, every request needs it: as a bearer header, or as the
 // cookie GET /?token=... sets once (then the page redirects to a clean URL).
@@ -26,6 +31,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Alexis-Marcel/sismo/internal/live"
 	"github.com/Alexis-Marcel/sismo/internal/model"
 	"github.com/Alexis-Marcel/sismo/internal/news"
 	"github.com/Alexis-Marcel/sismo/internal/store"
@@ -52,8 +58,10 @@ type Activity interface {
 // Options are what the page reads from.
 type Options struct {
 	Store    model.Store
-	Activity Activity // nil: the strip stays empty
-	Token    string   // "" serves everyone
+	Activity Activity      // nil: the strip stays empty
+	Stories  Stories       // nil: read from Store when it keeps storylines
+	Live     *live.Checker // nil: a checker of YouTube itself
+	Token    string        // "" serves everyone
 	Now      func() time.Time
 }
 
@@ -62,12 +70,21 @@ func Handler(o Options) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.Stories == nil {
+		o.Stories, _ = o.Store.(Stories)
+	}
+	if o.Live == nil {
+		o.Live = live.NewChecker(live.Options{})
+	}
 	files, _ := fs.Sub(static, "static")
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/events", o.events)
 	mux.HandleFunc("GET /api/event/{id}", o.event)
 	mux.HandleFunc("GET /api/activity", o.activity)
+	mux.HandleFunc("GET /api/stories", o.stories)
+	mux.HandleFunc("GET /api/story/{id}", o.story)
+	mux.HandleFunc("GET /api/live/{id}", o.liveFor)
 	return o.auth(mux)
 }
 

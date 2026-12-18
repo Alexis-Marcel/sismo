@@ -15,6 +15,9 @@ const state = {
   selected: 0,
   rising: null, // ids rising at the last refresh; null before the first
   hot: 0,
+  view: "top", // "top" or "lines"
+  stories: [],
+  trail: [], // the detail views opened, the current last: ["event", id] or ["story", id]
 };
 
 function el(tag, attrs, ...kids) {
@@ -197,15 +200,50 @@ function drawList() {
 
 /* ---------- detail ---------- */
 
-async function open(id) {
+function open(id) { go(["event", id]); }
+function openStory(id) { go(["story", id]); }
+
+// go shows a detail view on top of the trail; Back returns to the one before.
+function go(view) {
+  state.trail.push(view);
+  show();
+}
+
+function show() {
+  const [kind, id] = state.trail[state.trail.length - 1];
+  if (kind === "story") return showStory(id);
+  return showEvent(id);
+}
+
+function mount(...kids) {
+  $("detail").replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined));
+  const prev = state.trail[state.trail.length - 2];
+  $("back").textContent = prev ? (prev[0] === "story" ? "← Storyline" : "← Story") : state.view === "lines" ? "← Storylines" : "← Top stories";
+  $("list-view").hidden = true;
+  $("detail-view").hidden = false;
+  $("detail-view").scrollTop = 0;
+}
+
+const current = (kind, id) => {
+  const t = state.trail[state.trail.length - 1];
+  return t && t[0] === kind && t[1] === id;
+};
+
+async function showEvent(id) {
   state.selected = id;
   focus();
   let d;
-  try { d = await get("api/event/" + id); } catch (err) { console.error(err); return; }
-  if (state.selected !== id) return;
+  try { d = await get("api/event/" + id); } catch (err) {
+    console.error(err);
+    if (current("event", id)) mount(el("p", { class: "empty" }, "This event is no longer kept: events older than the retention are dropped."));
+    return;
+  }
+  if (!current("event", id)) return;
   const e = d.event;
   const stat = (k, v) => el("div", null, el("dt", null, k), el("dd", null, v));
-  $("detail").replaceChildren(
+  const liveBox = el("section", { class: "live", "aria-label": "Live" },
+    el("div", { class: "live-head" }, el("b", null, "Live"), el("span", { class: "muted" }, "looking for a channel…")));
+  mount(
     el("div", { class: "d-kicker" }, e.topic, e.rising ? el("span", { class: "warm" }, "Rising") : null),
     el("h1", { class: "d-title" }, e.title),
     el("dl", { class: "d-stats" },
@@ -214,22 +252,136 @@ async function open(id) {
     el("p", { class: "d-line" }, el("b", null, "About"), e.places.length ? e.places.slice(0, 6).map(name).join(", ") : "—"),
     el("p", { class: "d-line" }, el("b", null, "Languages"), e.langs.join(" ") || "—"),
     el("p", { class: "d-line" }, el("b", null, "Seen"), `first ${ago(e.first_seen)} ago, last ${ago(e.last_seen)} ago`),
+    liveBox,
     el("div", null, d.groups.map((g) => el("section", { class: "group" },
       el("h3", null, name(g.country), el("span", null, `${g.outlets} outlet${g.outlets > 1 ? "s" : ""}`)),
       g.headlines.map((h) => el("a", { href: h.url, target: "_blank", rel: "noopener noreferrer" },
         el("div", { class: "h", lang: h.lang || null }, h.title),
         el("div", { class: "o" }, `${h.outlet} · ${h.lang || "?"} · ${ago(h.published)}`)))))),
   );
-  $("list-view").hidden = true;
-  $("detail-view").hidden = false;
-  $("detail-view").scrollTop = 0;
+  drawLive(id, liveBox);
+}
+
+/* ---------- live ---------- */
+
+// drawLive asks which channel to watch the event on. Nothing plays until the
+// user clicks "Watch live".
+async function drawLive(id, box) {
+  let d;
+  try { d = await get("api/live/" + id); } catch (err) { d = { channels: [] }; }
+  if (!current("event", id) || !box.isConnected) return;
+  const head = el("div", { class: "live-head" }, el("b", null, "Live"));
+  const chs = d.channels || [];
+  const best = chs.find((c) => c.state === "live" && c.embed);
+  if (!best) {
+    const off = chs.length && chs.every((c) => c.state === "off");
+    head.append(el("span", { class: "muted" }, off ? "no channel live now" : "not available"));
+    box.replaceChildren(head, chs.length ? alternates(chs, "Try on YouTube") : "");
+    return;
+  }
+  head.append(el("span", { class: "muted" }, "checked just now"));
+  const frame = el("div", { class: "live-frame", hidden: "" });
+  const watch = el("button", { type: "button", class: "watch", on: { click: () => {
+    frame.replaceChildren(el("iframe", {
+      src: best.embed + "?autoplay=1&rel=0", title: best.name + " live",
+      allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "",
+      referrerpolicy: "strict-origin-when-cross-origin",
+    }));
+    frame.hidden = false;
+    watch.remove();
+  } } }, "▶ Watch live");
+  box.replaceChildren(head,
+    el("div", { class: "live-ch" }, el("span", { class: "on" }, "On air"), best.name,
+      el("small", null, [best.why || "international", best.lang, best.now_showing].filter(Boolean).join(" · "))),
+    watch, frame,
+    alternates(chs.filter((c) => c !== best), "Also"));
+}
+
+function alternates(chs, label) {
+  if (!chs.length) return "";
+  return el("div", { class: "live-alt" }, el("span", null, label),
+    chs.map((c) => el("a", { href: c.watch_url, target: "_blank", rel: "noopener noreferrer", title: c.why || "" },
+      c.name + (c.state === "live" ? " ●" : ""))));
 }
 
 function close() {
+  state.trail.pop();
+  if (state.trail.length) return show();
   state.selected = 0;
   $("detail-view").hidden = true;
   $("list-view").hidden = false;
   focus();
+}
+
+/* ---------- storylines ---------- */
+
+function spark(daily, cls) {
+  const n = daily.length, W = 112, H = 30, gap = 2;
+  const bw = (W - gap * (n - 1)) / n;
+  const max = Math.max(1, ...daily);
+  return el("svg", { class: cls, viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", "aria-hidden": "true" },
+    daily.map((c, i) => {
+      const h = c ? Math.max(1.5, (c / max) * H) : 0.75;
+      return el("rect", { class: i === n - 1 ? "today" : null, x: i * (bw + gap), y: H - h, width: bw, height: h });
+    }));
+}
+
+function drawLines() {
+  const list = $("lines");
+  if (!state.stories.length) {
+    list.replaceChildren(el("li", { class: "empty" },
+      "No storyline yet. Stories are linked across days as events come in: the first appear after a few hours of reading."));
+    return;
+  }
+  list.replaceChildren(...state.stories.map((s) => el("li", { "data-id": s.id, on: { click: () => openStory(s.id) } },
+    el("div", { class: "title", title: s.title }, s.title),
+    spark(s.daily, "spark"),
+    el("div", { class: "meta" },
+      el("span", { class: "topic" }, s.topic),
+      el("span", null, "day " + s.day),
+      el("span", { class: "trend " + s.trend }, s.trend),
+      el("span", null, `${s.events} events`),
+      el("span", { title: "outlets over the last 24 hours" }, `${fmt.format(s.sources_24h)} today`)),
+  )));
+}
+
+async function showStory(id) {
+  let d;
+  try { d = await get("api/story/" + id); } catch (err) {
+    console.error(err);
+    if (current("story", id)) mount(el("p", { class: "empty" }, "This storyline is no longer kept."));
+    return;
+  }
+  if (!current("story", id)) return;
+  const s = d.story;
+  const stat = (k, v) => el("div", null, el("dt", null, k), el("dd", null, v));
+  const first = new Date(state.now.getTime() - (s.daily.length - 1) * 86400000);
+  const short = (t) => t.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  mount(
+    el("div", { class: "d-kicker" }, "Storyline · " + s.topic, el("span", { class: "trend " + s.trend }, s.trend)),
+    el("h1", { class: "d-title" }, s.title),
+    el("dl", { class: "d-stats" },
+      stat("Day", String(s.day)), stat("Events", fmt.format(s.events)),
+      stat("Outlets", fmt.format(s.sources)), stat("Last 24 h", fmt.format(s.sources_24h))),
+    spark(s.daily, "d-spark"),
+    el("div", { class: "d-spark-axis" }, el("span", null, short(first)), el("span", null, "outlets per day · UTC"), el("span", null, "today")),
+    d.timeline.map((day) => el("section", { class: "day" },
+      el("h3", null, new Date(day.day + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
+        el("span", null, `${fmt.format(day.sources)} outlets`)),
+      day.events.map((e) => el("button", { type: "button", on: { click: () => open(e.id) } },
+        el("div", { class: "h" }, e.title),
+        el("div", { class: "o" }, [`${e.sources} outlets`, `${e.countries} countries`, e.places.length ? "→ " + e.places.map(name).join(", ") : ""].filter(Boolean).join(" · ")))),
+      day.more ? el("div", { class: "more" }, `+ ${day.more} smaller`) : null)),
+  );
+}
+
+function setView(v) {
+  state.view = v;
+  $("tab-top").setAttribute("aria-selected", String(v === "top"));
+  $("tab-lines").setAttribute("aria-selected", String(v === "lines"));
+  $("topics").hidden = $("list").hidden = v !== "top";
+  $("lines").hidden = $("lines-head").hidden = v !== "lines";
+  if (!$("detail-view").hidden) { state.trail = []; close(); }
 }
 
 /* ---------- seismograph ---------- */
@@ -291,12 +443,15 @@ function clock() {
 async function refresh() {
   try {
     const q = state.topic ? "&topic=" + state.topic : "";
-    const [ev, act] = await Promise.all([get("api/events?limit=300" + q), get("api/activity")]);
+    const [ev, act, st] = await Promise.all([get("api/events?limit=300" + q), get("api/activity"),
+      get("api/stories").catch(() => ({ stories: [] }))]);
     state.now = new Date(ev.now);
     state.events = ev.events;
     drawTopics(ev.topics);
     drawMarks();
     drawList();
+    state.stories = st.stories;
+    drawLines();
     drawStrip(act);
     $("f-events").textContent = fmt.format(act.events);
     $("f-rising").textContent = fmt.format(act.rising);
@@ -312,6 +467,8 @@ async function start() {
   clock();
   setInterval(clock, 15000);
   $("back").addEventListener("click", close);
+  $("tab-top").addEventListener("click", () => setView("top"));
+  $("tab-lines").addEventListener("click", () => setView("lines"));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   state.world = await get("world.json");
   drawWorld();
