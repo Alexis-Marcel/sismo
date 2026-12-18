@@ -173,7 +173,7 @@ func TestTools(t *testing.T) {
 	var names []string
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
-		if len(tl.Description) < 80 || !tl.Annotations.ReadOnlyHint {
+		if len(tl.Description) < 80 || (!tl.Annotations.ReadOnlyHint && tl.Name != "world_watch") {
 			t.Errorf("tool %s: description and read-only hint wanted", tl.Name)
 		}
 	}
@@ -183,7 +183,7 @@ func TestTools(t *testing.T) {
 		t.Errorf("tools/list is %d bytes", len(raw))
 	}
 	slices.Sort(names)
-	if want := []string{"world_compare", "world_event", "world_events", "world_live", "world_search", "world_status"}; !slices.Equal(names, want) {
+	if want := []string{"world_compare", "world_event", "world_events", "world_live", "world_search", "world_status", "world_watch"}; !slices.Equal(names, want) {
 		t.Fatalf("tools %v", names)
 	}
 	if ins := c.cs.InitializeResult().Instructions; !strings.Contains(ins, "world_events") {
