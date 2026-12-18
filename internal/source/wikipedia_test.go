@@ -62,7 +62,7 @@ func TestWikiFetch(t *testing.T) {
 	if len(a.Topics) != 1 || a.Topics[0] != "geopolitics" {
 		t.Errorf("topics %v", a.Topics)
 	}
-	if !a.Published.Equal(time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)) || !a.Fetched.Equal(now) {
+	if !a.Published.Equal(now) || !a.Fetched.Equal(now) { // today's item: dated when first seen
 		t.Errorf("published %v fetched %v", a.Published, a.Fetched)
 	}
 	if arts[1].Title != "A ferry sinks off the coast, killing 12 people." || len(arts[1].Topics) != 0 || arts[1].Country != "" {
