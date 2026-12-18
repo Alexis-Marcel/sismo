@@ -1,0 +1,93 @@
+# sismo with a local embedding model (Ollama), for a home server or a NAS.
+#
+#   openssl rand -hex 32 > mcp_token && chmod 644 mcp_token
+#   docker compose up -d
+#
+# Resources, for both services together:
+# - Ollama with bge-m3 (568M parameters, about 1.2 GB on disk): about 2 GB of RAM while it
+#   embeds, idle otherwise. On CPU, 2-4 cores embed a GDELT pass (a few hundred titles) in
+#   well under a minute; no GPU needed.
+# - sismo: about 100-200 MB of RAM, one core at most during a pass; the database grows to a
+#   few hundred MB with the default retention.
+#
+# An API instead of the sidecar: delete the ollama and ollama-pull services and the
+# depends_on below, then set in .env (or here) an OpenAI-compatible /v1/embeddings
+# endpoint:
+#   OpenAI:  SISMO_EMBED_URL=https://api.openai.com   SISMO_EMBED_MODEL=text-embedding-3-small
+#   Mistral: SISMO_EMBED_URL=https://api.mistral.ai   SISMO_EMBED_MODEL=mistral-embed
+# and its key as SISMO_EMBED_KEY, or better as a file in SISMO_EMBED_KEY_FILE (a second
+# secret, as mcp_token below). Changing the model later makes the stored vectors meaningless:
+# start from an empty volume.
+
+name: sismo
+
+services:
+  sismo:
+    image: ghcr.io/alexis-marcel/sismo:${SISMO_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    environment:
+      SISMO_TRANSPORT: http
+      SISMO_DB: /data/sismo.db
+      SISMO_EMBED_URL: ${SISMO_EMBED_URL:-http://ollama:11434}
+      SISMO_EMBED_MODEL: ${SISMO_EMBED_MODEL:-bge-m3}
+      # Optional (README, Configuration): SISMO_SOURCES, SISMO_FEEDS_FILE, SISMO_RETENTION,
+      # SISMO_EMBED_PREFIX.
+      MCP_TOKEN_FILE: /run/secrets/mcp_token
+      TZ: ${TZ:-UTC}
+    secrets:
+      - mcp_token
+    volumes:
+      - sismo-data:/data
+    ports:
+      # Behind the bearer token. Bind to 127.0.0.1 when only this machine's Eriphe calls it.
+      - "${SISMO_PORT:-8080}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      # One model, kept loaded between passes (GDELT comes every 15 minutes).
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama-models:/root/.ollama
+    # Not published: only sismo calls it, on this network.
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 5
+
+  # Pulls the model once, then exits; a model already there is checked in a second.
+  ollama-pull:
+    image: ollama/ollama:latest
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${SISMO_EMBED_MODEL:-bge-m3}"]
+
+secrets:
+  # A file secret keeps its host permissions: it must be readable by uid 65532, the user
+  # sismo runs as (chmod 644, or chown 65532).
+  mcp_token:
+    file: ${MCP_TOKEN_PATH:-./mcp_token}
+
+volumes:
+  sismo-data:
+  ollama-models:
