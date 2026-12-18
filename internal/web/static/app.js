@@ -126,7 +126,8 @@ const LOCALE = { fr: "fr-FR", en: "en-GB" };
 
 function savedLang() {
   try { const l = localStorage.getItem("sismo.lang"); if (l in TEXT) return l; } catch (_) { /* storage off */ }
-  return "fr";
+  const nav = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+  return nav.toLowerCase().startsWith("fr") ? "fr" : "en";
 }
 let lang = savedLang();
 let fmt = new Intl.NumberFormat(LOCALE[lang]);

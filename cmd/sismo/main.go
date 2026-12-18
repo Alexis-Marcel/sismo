@@ -309,7 +309,7 @@ func serveHTTP(ctx context.Context, addr string, h http.Handler) error {
 	return nil
 }
 
-// handler serves MCP on /mcp, stateless as eriphe's servers are (clients of
+// handler serves MCP on /mcp, stateless (clients of
 // the current protocol hear world://rising over subscriptions/listen), and
 // GET /healthz without the token; the page (ui, may be nil) takes the rest.
 func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
@@ -318,7 +318,7 @@ func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
 		func(*http.Request) *mcp.Server { return server },
 		// Without a token, keep the SDK's guard against a web page reaching a
 		// local sismo by DNS rebinding; with one, the token is the guard and
-		// clients on the LAN (Eriphe) may use any host name.
+		// clients on the LAN may use any host name.
 		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: token != ""},
 	))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
