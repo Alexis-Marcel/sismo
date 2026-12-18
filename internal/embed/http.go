@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
@@ -30,12 +31,18 @@ func WithRetries(n int, backoff time.Duration) Option {
 	return func(h *HTTP) { h.retries, h.backoff = n, backoff }
 }
 
+// WithParallel sets how many requests may be in flight at once for one Embed
+// call (2 by default): a server running on several cores, or behind a queue,
+// answers more texts per second when it always has the next batch waiting.
+func WithParallel(n int) Option { return func(h *HTTP) { h.parallel = max(n, 1) } }
+
 // HTTP is an embedder behind an OpenAI-compatible /v1/embeddings endpoint.
 type HTTP struct {
 	url, model, apiKey, prefix string
 	client                     *http.Client
 	retries                    int
 	backoff                    time.Duration
+	parallel                   int
 }
 
 // NewHTTP returns an embedder that posts to baseURL+"/v1/embeddings". apiKey
@@ -47,7 +54,7 @@ func NewHTTP(baseURL, model, apiKey string, client *http.Client, opts ...Option)
 	base := strings.TrimRight(baseURL, "/")
 	base = strings.TrimSuffix(base, "/v1")
 	h := &HTTP{url: base + "/v1/embeddings", model: model, apiKey: apiKey,
-		client: client, retries: 3, backoff: 500 * time.Millisecond}
+		client: client, retries: 3, backoff: 500 * time.Millisecond, parallel: 2}
 	for _, o := range opts {
 		o(h)
 	}
@@ -57,16 +64,50 @@ func NewHTTP(baseURL, model, apiKey string, client *http.Client, opts ...Option)
 // Name implements model.Embedder.
 func (h *HTTP) Name() string { return "http:" + h.model }
 
-// Embed implements model.Embedder.
+// Embed implements model.Embedder. It sends the texts in batches of
+// BatchSize, up to the parallel setting at once, and stops at the first error.
 func (h *HTTP) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	out := make([][]float32, 0, len(texts))
+	out := make([][]float32, len(texts))
+	n := (len(texts) + BatchSize - 1) / BatchSize
+	if n == 0 {
+		return out, nil
+	}
+	parent := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	next := make(chan int)
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for range min(h.parallel, n) {
+		wg.Go(func() {
+			for start := range next {
+				end := min(start+BatchSize, len(texts))
+				vs, err := h.batch(ctx, texts[start:end])
+				if err != nil {
+					errs <- err
+					cancel()
+					continue
+				}
+				copy(out[start:end], vs)
+			}
+		})
+	}
+feed:
 	for start := 0; start < len(texts); start += BatchSize {
-		end := min(start+BatchSize, len(texts))
-		vs, err := h.batch(ctx, texts[start:end])
-		if err != nil {
-			return nil, err
+		select {
+		case next <- start:
+		case <-ctx.Done():
+			break feed
 		}
-		out = append(out, vs...)
+	}
+	close(next)
+	wg.Wait()
+	close(errs)
+	if err := <-errs; err != nil { // the first error: the others follow its cancel
+		return nil, err
+	}
+	if err := parent.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

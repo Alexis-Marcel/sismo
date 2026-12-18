@@ -3,9 +3,11 @@ package embed
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,5 +124,58 @@ func TestHTTPFinalError(t *testing.T) {
 	_, err := NewHTTP(srv.URL, "m", "", nil, WithRetries(3, time.Millisecond)).Embed(context.Background(), []string{"x"})
 	if err == nil || calls.Load() != 1 {
 		t.Fatalf("err %v after %d calls", err, calls.Load())
+	}
+}
+
+// Batches go out in parallel and each vector comes back in its text's place;
+// a final error in one batch fails the call.
+func TestHTTPParallel(t *testing.T) {
+	var inFlight, most atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		time.Sleep(20 * time.Millisecond)
+		var req request
+		json.NewDecoder(r.Body).Decode(&req)
+		var resp response
+		for i, in := range req.Input {
+			if in == "boom" {
+				http.Error(w, "bad input", http.StatusBadRequest)
+				return
+			}
+			var k float32
+			fmt.Sscanf(in, "t%f", &k)
+			resp.Data = append(resp.Data, struct {
+				Index     int       `json:"index"`
+				Embedding []float32 `json:"embedding"`
+			}{i, []float32{1, k}})
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	e := NewHTTP(srv.URL, "m", "", nil, WithParallel(3))
+	texts := make([]string, 5*BatchSize+7)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("t%d", i)
+	}
+	vs, err := e.Embed(context.Background(), texts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range vs {
+		if got := math.Round(float64(v[1] / v[0])); got != float64(i) {
+			t.Fatalf("vector %d is text %v's", i, got)
+		}
+	}
+	if m := most.Load(); m < 2 || m > 3 {
+		t.Fatalf("%d requests in flight at most", m)
+	}
+
+	texts[3*BatchSize] = "boom"
+	if _, err := e.Embed(context.Background(), texts); err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("err %v", err)
 	}
 }
