@@ -34,6 +34,12 @@ Then, on the tool's page:
   make it fetch an address: its tools declare `readOnlyHint: true` and `openWorldHint: false`, so
   Eriphe files them under Lecture and does not tick the box by itself. Ticked, every read of the
   brain's would ask a card.
+- **`world_live` reaches YouTube.** It is annotated like the others (read only, not open world)
+  because the caller gives no address: it picks from sismo's own table of broadcasters. But a call
+  makes sismo ask YouTube, at most every 30 minutes per channel, whether they are live, and the
+  page it feeds may embed a YouTube player. That is a choice for the owner: keep it free with the
+  rest, or give `world_live` an exception (« Sur accord » or Jamais) in the tool's panel of
+  exceptions.
 - **Its definitions are pinned** at the first listing. A later sismo that changes a tool's
   description or parameters shows the change in « Outils à revoir » and holds that tool until you
   accept it: keep sismo's descriptions stable between versions.
@@ -90,10 +96,11 @@ payload. `world://rising` is:
 {"updated": "2026-12-18T07:05:00Z", "last_risen": "2026-12-18T06:50:00Z", "just_rose": [1842],
  "events": [
   {"id": 1842, "title": "Séisme de magnitude 7,4 au large du Japon", "topic": "geopolitics",
-   "score": 61.5, "articles": 212, "sources": 147, "countries": ["CN", "DE", "FR", "JP", "US"],
-   "langs": ["de", "en", "fr", "ja", "zh"], "places": ["JP"],
+   "score": 61.5, "articles": 212, "sources": 147, "countries": 31,
+   "top_countries": ["JP", "US", "CN", "FR", "DE"], "rising": true, "growth": 4.2,
    "first_seen": "2026-12-18T05:12:00Z", "last_seen": "2026-12-18T07:04:00Z",
-   "velocity": 38, "rising": true, "headlines": [ … ]}
+   "headline": {"title": "…", "outlet": "example.org", "country": "JP", "url": "https://example.org/…",
+                "published": "2026-12-18T07:01:00Z"}}
  ]}
 ```
 
@@ -101,15 +108,17 @@ payload. `world://rising` is:
   `id`, the monitor compares only the ids, so they tell nothing;
 - `id` is the event's, stable for its life: a story that falls then rises again keeps it and is
   told once, which is what you want;
-- an item past 4000 bytes of JSON is kept as cut text in the event: its `headlines` are what may
-  make it that long. The skills ask `world_event` for the details anyway.
+- each item is the compact shape of `world_events` (a few hundred bytes, one headline), well
+  under the 4000 bytes past which the monitor cuts an item. `growth` says how fast the story is
+  taken up now (outlets of the last 2 hours against the 6 before: 1 steady, above 1 faster). The
+  skills ask `world_event` for the details anyway.
 
 Its first look is a baseline: what is already rising when you approve it tells nothing. A skill
 gets at most 100 runs a day and 50 events a run: the skills that follow it batch with `every`.
 
 The tools reach a skill's run through Eriphe's proxy, which relays **tools only**: a run cannot
 read `world://rising` or `world://today` itself. It reads the monitor's event, then calls
-`world_events`, `world_event` and `world_compare`.
+`world_events`, `world_event`, `world_compare` (and `world_live` for « Le monde ce matin »).
 
 ## 3. The skills
 
@@ -129,7 +138,8 @@ attention on the 1-5 scale where a world event is 2 at most, 3 only when it is t
 > « Le monde ce matin » qu'il entretient : 5 à 10 faits marquants des dernières 24 heures en
 > tech et IA, géopolitique, politique et économie ; pour chacun ce qui s'est passé, pourquoi ça
 > compte, et comment les pays le racontent quand `world_compare` montre qu'ils divergent ; les
-> liens vers les articles. Il ne me prévient que si un fait est vraiment majeur. Suis ce texte :
+> liens vers les articles ; un lien « voir le direct » pour le premier fait quand une chaîne le
+> montre en direct. Il ne me prévient que si un fait est vraiment majeur. Suis ce texte :
 > *(colle ici le contenu de skills/le-monde-ce-matin/SKILL.md)*
 
 [skills/le-monde-ce-matin/SKILL.md](skills/le-monde-ce-matin/SKILL.md): `when: time daily
