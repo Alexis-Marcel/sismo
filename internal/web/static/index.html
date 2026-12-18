@@ -38,14 +38,19 @@
   <aside class="panel">
     <div id="list-view">
       <div class="panel-head">
-        <h2>Top stories</h2>
+        <nav class="tabs" role="tablist" aria-label="View">
+          <button type="button" role="tab" id="tab-top" aria-selected="true">Top stories</button>
+          <button type="button" role="tab" id="tab-lines" aria-selected="false">Storylines</button>
+        </nav>
         <span class="muted" id="updated"></span>
       </div>
       <nav id="topics" class="topics" aria-label="Topic"></nav>
       <ol id="list" class="list"></ol>
+      <div id="lines-head" class="lines-head" hidden>Stories followed over days · last 7 days · outlets per day over 14 days</div>
+      <ol id="lines" class="list lines" hidden></ol>
     </div>
     <div id="detail-view" hidden>
-      <button id="back" class="back" type="button">← Top stories</button>
+      <button id="back" class="back" type="button">← Back</button>
       <article id="detail"></article>
     </div>
   </aside>
