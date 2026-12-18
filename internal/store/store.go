@@ -310,7 +310,8 @@ func (s *Store) CountEvents(ctx context.Context, since time.Time) (int, error) {
 }
 
 // EventsByID returns the events of these ids that exist, without centroids
-// nor articles, in no given order. It is not part of model.Store.
+// nor articles, in no given order; an event merged into another (emptied, last
+// seen at the epoch) no longer does. It is not part of model.Store.
 func (s *Store) EventsByID(ctx context.Context, ids []int64) ([]model.Event, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -319,7 +320,7 @@ func (s *Store) EventsByID(ctx context.Context, ids []int64) ([]model.Event, err
 	if err != nil {
 		return nil, err
 	}
-	return s.queryEvents(ctx, false, `SELECT `+eventCols+` FROM events WHERE id IN (SELECT value FROM json_each(?))`, string(raw))
+	return s.queryEvents(ctx, false, `SELECT `+eventCols+` FROM events WHERE id IN (SELECT value FROM json_each(?)) AND last_seen > 0`, string(raw))
 }
 
 // Event returns one event (centroid included) and its articles, the earliest first.
@@ -388,6 +389,17 @@ func ftsQuery(words string) string {
 func (s *Store) Prune(ctx context.Context, before time.Time) error {
 	t := ms(before)
 	return s.writeTx(ctx, func(tx conn) error {
+		// Storylines outlive events, but not the events merged into another:
+		// their entries go before the emptied events that mark them do.
+		var stories int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'story_events'`).Scan(&stories); err != nil {
+			return err
+		}
+		if stories > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM story_events WHERE event_id IN (SELECT id FROM events WHERE last_seen = 0)`); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE last_seen < ?`, t); err != nil {
 			return err
 		}

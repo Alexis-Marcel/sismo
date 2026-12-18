@@ -83,7 +83,7 @@ type Watcher struct {
 	st     Store
 	now    func() time.Time
 
-	changing sync.Mutex // one Changed at a time: it reads the seen sets unlocked
+	changing sync.Mutex // one Changed or Add at a time: Changed reads the seen sets unlocked
 	mu       sync.Mutex
 	watches  map[string]*compiled
 	notify   func(name string, ids []int64)
@@ -168,18 +168,22 @@ func (w *Watcher) Add(ctx context.Context, x Watch) (Watch, error) {
 	if err != nil {
 		return Watch{}, err
 	}
+	// One at a time with Changed: a story changing while the watch is added
+	// is neither missed nor raced on.
+	w.changing.Lock()
+	defer w.changing.Unlock()
 	now := w.now()
+	c.Created = now
 	w.mu.Lock()
 	old, exists := w.watches[c.Name]
 	if !exists && len(w.watches) >= MaxWatches {
 		w.mu.Unlock()
 		return Watch{}, ErrFull
 	}
-	w.mu.Unlock()
-	c.Created = now
-	if exists {
+	if exists { // read under the lock: Changed writes them
 		c.Created, c.Notified, c.New = old.Created, old.Notified, old.New
 	}
+	w.mu.Unlock()
 	if err := w.st.PutWatch(ctx, c.Watch); err != nil {
 		return Watch{}, err
 	}

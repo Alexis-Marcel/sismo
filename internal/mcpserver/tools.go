@@ -201,6 +201,9 @@ func (s *Server) event(ctx context.Context, id int64) (model.Event, []model.Arti
 	if err != nil {
 		return e, nil, fmt.Errorf("event %d: %w", id, err)
 	}
+	if merged(e) {
+		return e, nil, fmt.Errorf("event %d was merged into another one: find it with world_search", id)
+	}
 	return e, arts, nil
 }
 
@@ -275,3 +278,7 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+// merged tells an event the clusterer merged into another: emptied, last seen
+// at the epoch.
+func merged(e model.Event) bool { return e.Articles == 0 && !e.LastSeen.After(time.Unix(0, 0)) }

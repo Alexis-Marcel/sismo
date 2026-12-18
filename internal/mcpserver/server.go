@@ -185,7 +185,7 @@ func (s *Server) eventsByID(ctx context.Context, ids []int64) (map[int64]model.E
 		return out, err
 	}
 	for _, id := range ids {
-		if e, _, err := s.st.Event(ctx, id); err == nil {
+		if e, _, err := s.st.Event(ctx, id); err == nil && !merged(e) {
 			out[id] = e
 		}
 	}

@@ -30,11 +30,14 @@ func (f *fakeStore) Events(_ context.Context, q model.EventQuery) ([]model.Event
 }
 
 func (f *fakeStore) Event(_ context.Context, id int64) (model.Event, []model.Article, error) {
+	if id == 6 { // merged into another event
+		return model.Event{ID: 6, Title: "Bridge hit", FirstSeen: time.Unix(0, 0), LastSeen: time.Unix(0, 0)}, nil, nil
+	}
 	if id != 7 {
 		return model.Event{}, nil, store.ErrNotFound
 	}
 	t := now.Add(-time.Hour)
-	return model.Event{ID: 7, Title: "Bridge struck"}, []model.Article{
+	return model.Event{ID: 7, Title: "Bridge struck", Articles: 5, LastSeen: t}, []model.Article{
 		{Title: "a1", URL: "https://example.org/1", Source: "a.example.org", Country: "GB", Published: t},
 		{Title: "a2", URL: "https://example.org/2", Source: "a.example.org", Country: "GB", Published: t.Add(time.Minute)},
 		{Title: "b1", URL: "https://example.org/3", Source: "b.example.org", Country: "GB", Published: t},
@@ -120,6 +123,9 @@ func TestEvent(t *testing.T) {
 	}
 	if c := getJSON(t, ts.URL+"/api/event/99", nil); c != 404 {
 		t.Fatal("missing event:", c)
+	}
+	if c := getJSON(t, ts.URL+"/api/event/6", nil); c != 404 {
+		t.Fatal("merged event:", c)
 	}
 	if c := getJSON(t, ts.URL+"/api/event/x", nil); c != 400 {
 		t.Fatal("bad id:", c)

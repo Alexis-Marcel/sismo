@@ -201,3 +201,29 @@ func TestAddChecks(t *testing.T) {
 		t.Fatalf("remove a: %v %v", ok, w.List())
 	}
 }
+
+// Replacing a watch while Changed records its matches is safe (go test -race).
+func TestAddWhileChanged(t *testing.T) {
+	f := &fakeEvents{}
+	w, _ := newWatcher(t, f, NewMemory())
+	if _, err := w.Add(ctx, Watch{Name: "quakes", Query: "earthquake"}); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 50 {
+			ev := model.Event{ID: int64(100 + i), Title: "Earthquake", Sources: 5, LastSeen: now}
+			if err := w.Changed(ctx, []model.Event{ev}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	wg.Go(func() {
+		for range 50 {
+			if _, err := w.Add(ctx, Watch{Name: "quakes", Query: "earthquake"}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	wg.Wait()
+}

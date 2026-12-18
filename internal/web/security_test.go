@@ -22,7 +22,7 @@ func (hostileStore) Events(context.Context, model.EventQuery) ([]model.Event, er
 }
 
 func (hostileStore) Event(context.Context, int64) (model.Event, []model.Article, error) {
-	return model.Event{ID: 1, Title: payload}, []model.Article{
+	return model.Event{ID: 1, Title: payload, Articles: 1, LastSeen: now}, []model.Article{
 		{Title: payload, URL: "javascript:alert(1)", Source: payload, Published: now},
 	}, nil
 }
