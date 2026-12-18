@@ -303,7 +303,10 @@ func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", web.RequireBearer(token, limitBody(mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},
+		// Without a token, keep the SDK's guard against a web page reaching a
+		// local sismo by DNS rebinding; with one, the token is the guard and
+		// clients on the LAN (Eriphe) may use any host name.
+		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: token != ""},
 	))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	if ui != nil {
