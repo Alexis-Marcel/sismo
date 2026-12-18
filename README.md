@@ -189,7 +189,7 @@ embedding slows tenfold when the machine is busy. About 1 GB of RAM, no GPU):
 
 ```sh
 cd deploy
-openssl rand -hex 32 > mcp_token && chmod 644 mcp_token
+(umask 077; openssl rand -hex 32 > mcp_token) && sudo chown 65532:65532 mcp_token
 docker compose up -d
 curl -s localhost:8080/healthz
 ```

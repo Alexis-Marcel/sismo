@@ -33,22 +33,23 @@ bridge it with `mcp-remote` in `claude_desktop_config.json`:
     "sismo": {
       "command": "npx",
       "args": ["-y", "mcp-remote", "http://sismo.example.org:8080/mcp",
-               "--header", "Authorization: Bearer ${SISMO_TOKEN}"],
-      "env": { "SISMO_TOKEN": "<the token>" }
+               "--allow-http", "--header", "Authorization:${SISMO_AUTH}"],
+      "env": { "SISMO_AUTH": "Bearer <the token>" }
     }
   }
 }
 ```
 
-Or run sismo itself over stdio there, as for Claude Code: `"command": "/path/to/sismo"` with
+The header has no space after `Authorization:` and the token sits in `env`: some platforms split
+arguments with spaces. `--allow-http` is for a plain-HTTP address on your LAN; drop it behind
+HTTPS. Or run sismo itself over stdio there, as for Claude Code: `"command": "/path/to/sismo"` with
 `SISMO_EMBED_URL` and `SISMO_EMBED_MODEL` in `env`.
 
 ## Any other client
 
 - **Streamable HTTP**: URL `http://<host>:8080/mcp`, header `Authorization: Bearer <token>`.
-- **stdio**: command `/path/to/sismo` (or `docker run -i --rm -v sismo-data:/data
-  -e SISMO_TRANSPORT=stdio ghcr.io/<owner>/sismo`), with the variables of the README's
-  Configuration.
+- **stdio**: command `/path/to/sismo`, with the variables of the README's Configuration (one
+  sismo per database: do not point a second one at the database a server already uses).
 
 A good first question for the client: "What is happening in the world today?" It calls
 `world_events`, then `world_event` on the stories it picks.
