@@ -16,6 +16,7 @@ import (
 
 	"github.com/Alexis-Marcel/sismo/internal/mcpserver"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -284,5 +285,36 @@ func TestHTTPRequestTooLarge(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413", res.StatusCode)
+	}
+}
+
+// Public mode refuses to start without a token: /mcp must stay private.
+func TestPublicNeedsToken(t *testing.T) {
+	wireFakes(t)
+	cfg := Config{DB: filepath.Join(t.TempDir(), "sismo.db"), Transport: "http", Addr: "127.0.0.1:0", ServeOnly: true, Public: true}
+	if err := run(context.Background(), cfg, io.Discard); err == nil || !strings.Contains(err.Error(), "MCP_TOKEN") {
+		t.Fatal("public without MCP_TOKEN accepted:", err)
+	}
+	t.Setenv("SISMO_TRUST_PROXY", "1")
+	t.Setenv("SISMO_ROBOTS", "deny")
+	c, err := configFromEnv()
+	if err != nil || !c.TrustProxy || !c.NoRobots {
+		t.Fatal(c, err)
+	}
+}
+
+// In public mode the page and its API need no token, /mcp still does.
+func TestPublicKeepsMCPPrivate(t *testing.T) {
+	srv := mcpserver.New(mcpserver.Options{Store: &fakeStore{}, Version: "test"})
+	ui := web.Handler(web.Options{Store: &fakeStore{}, Token: "s3cret", Public: true})
+	ts := httptest.NewServer(handler("s3cret", srv.MCP(), ui))
+	defer ts.Close()
+	res, err := http.Get(ts.URL + "/api/events")
+	if err != nil || res.StatusCode != 200 {
+		t.Fatal(res.StatusCode, err)
+	}
+	res, err = http.Post(ts.URL+"/mcp", "application/json", strings.NewReader("{}"))
+	if err != nil || res.StatusCode != http.StatusUnauthorized {
+		t.Fatal(res.StatusCode, err)
 	}
 }

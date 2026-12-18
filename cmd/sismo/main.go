@@ -50,6 +50,9 @@ type Config struct {
 	Sources       []string      // the sources to run; empty: all
 	FeedsFile     string        // JSON list of feeds replacing the default ones
 	Retention     time.Duration // how long news is kept
+	Public        bool          // the page and GET /api/* open to all, MCP still behind the token
+	TrustProxy    bool          // client addresses from CF-Connecting-IP / X-Forwarded-For
+	NoRobots      bool          // /robots.txt disallows every crawler
 }
 
 // Clusterer groups articles into events; Load reads the active events back
@@ -65,6 +68,7 @@ func main() {
 	db := flag.String("db", env("SISMO_DB", "./data/sismo.db"), "SQLite database file")
 	once := flag.Bool("once", false, "fetch every source once, print the top stories and exit")
 	serveOnly := flag.Bool("serve-only", envBool("SISMO_SERVE_ONLY"), "serve MCP on the database as it is, without reading the sources (snapshots, demos)")
+	public := flag.Bool("public", envBool("SISMO_PUBLIC"), "serve the page and its GET /api/* to anyone, read-only and rate-limited; /mcp keeps its token")
 	flag.Parse()
 	log.SetOutput(os.Stderr)
 
@@ -73,6 +77,7 @@ func main() {
 		log.Fatal(err)
 	}
 	cfg.DB, cfg.Transport, cfg.Addr, cfg.Once, cfg.ServeOnly = *db, *transport, *addr, *once, *serveOnly
+	cfg.Public = *public
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg, os.Stdout); err != nil {
@@ -86,6 +91,9 @@ func main() {
 func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 	if cfg.Once && cfg.ServeOnly {
 		return errors.New("-once and -serve-only: choose one")
+	}
+	if cfg.Public && cfg.Token == "" {
+		return errors.New("public mode needs MCP_TOKEN: the page is open to all, /mcp must not be")
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DB), 0o755); err != nil {
 		return err
@@ -182,7 +190,10 @@ func serve(ctx context.Context, cfg Config, srv *mcpserver.Server, st model.Stor
 			log.Printf("warning: no MCP_TOKEN, anyone who reaches %s can use sismo", cfg.Addr)
 		}
 		act, _ := st.(web.Activity) // nil when the store cannot count: the strip stays empty
-		ui := web.Handler(web.Options{Store: st, Activity: act, Token: cfg.Token})
+		ui := web.Handler(web.Options{
+			Store: st, Activity: act, Token: cfg.Token,
+			Public: cfg.Public, TrustProxy: cfg.TrustProxy, NoRobots: cfg.NoRobots,
+		})
 		log.Printf("sismo on http %s/mcp, its page on %s/", cfg.Addr, cfg.Addr)
 		return serveHTTP(ctx, cfg.Addr, handler(cfg.Token, srv.MCP(), ui))
 	default:
@@ -209,6 +220,8 @@ func configFromEnv() (Config, error) {
 			cfg.Sources = append(cfg.Sources, s)
 		}
 	}
+	cfg.TrustProxy = envBool("SISMO_TRUST_PROXY")
+	cfg.NoRobots = strings.EqualFold(strings.TrimSpace(os.Getenv("SISMO_ROBOTS")), "deny")
 	if cfg.Retention, err = news.ParseDuration(env("SISMO_RETENTION", "14d")); err != nil {
 		return cfg, fmt.Errorf("SISMO_RETENTION: %w", err)
 	}
