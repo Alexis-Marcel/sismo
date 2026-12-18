@@ -3,6 +3,8 @@ package watch
 import (
 	"strings"
 	"unicode"
+
+	"github.com/Alexis-Marcel/sismo/internal/news"
 )
 
 // Query is a watch's query: groups of words separated by commas, a group
@@ -31,7 +33,7 @@ func ParseQuery(s string) (q Query, ok bool) {
 		g, raw = group{}, nil
 	}
 	for part := range strings.SplitSeq(s, ",") {
-		for _, w := range words(part) {
+		for _, w := range news.Words(part) {
 			switch {
 			case w == "OR":
 				end()
@@ -40,7 +42,7 @@ func ParseQuery(s string) (q Query, ok bool) {
 				g.exact = append(g.exact, w)
 			default:
 				raw = append(raw, w)
-				g.loose = append(g.loose, fold(w))
+				g.loose = append(g.loose, news.Fold(w))
 			}
 		}
 		end()
@@ -53,11 +55,11 @@ func (q Query) Match(text string) bool {
 	if len(q.groups) == 0 {
 		return false
 	}
-	ws := words(text)
+	ws := news.Words(text)
 	exact, loose := make(map[string]bool, len(ws)), make(map[string]bool, len(ws))
 	for _, w := range ws {
 		exact[w] = true
-		loose[fold(w)] = true
+		loose[news.Fold(w)] = true
 	}
 	for _, g := range q.groups {
 		if all(g.exact, exact) && all(g.loose, loose) {
@@ -75,35 +77,6 @@ func all(ws []string, in map[string]bool) bool {
 	}
 	return true
 }
-
-// words splits a text into its words: runs of letters and digits.
-func words(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-}
-
-// fold lowercases s and drops the accents of Latin letters, as the store's
-// full-text index and world_search do.
-func fold(s string) string {
-	return strings.Map(func(r rune) rune {
-		r = unicode.ToLower(r)
-		if b, ok := folds[r]; ok {
-			return b
-		}
-		return r
-	}, s)
-}
-
-var folds = func() map[rune]rune {
-	m := map[rune]rune{}
-	for _, set := range []string{"aàáâãäåāăą", "cçćčĉ", "dď", "eèéêëēėęěĕ", "gğĝ", "iìíîïīįı", "lłľ", "nñńň",
-		"oòóôõöøōő", "rř", "sśšşŝ", "tťţ", "uùúûüūůűų", "yýÿ", "zźżž"} {
-		r := []rune(set)
-		for _, x := range r[1:] {
-			m[x] = r[0]
-		}
-	}
-	return m
-}()
 
 // isAcronym: at least two letters, all in capitals.
 func isAcronym(w string) bool {

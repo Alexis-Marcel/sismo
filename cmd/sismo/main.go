@@ -23,8 +23,8 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/mcpserver"
 	"github.com/Alexis-Marcel/sismo/internal/model"
-	"github.com/Alexis-Marcel/sismo/internal/watch"
 	"github.com/Alexis-Marcel/sismo/internal/news"
+	"github.com/Alexis-Marcel/sismo/internal/watch"
 	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
