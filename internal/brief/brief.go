@@ -58,7 +58,9 @@ type Brief struct {
 
 // Similar is the cosine above which an interest, embedded as the sentence
 // "Actualités sur : <aliases>", and an event's title are the same subject
-// (calibrated on a real day with paraphrase-multilingual).
+// (calibrated on a real day with paraphrase-multilingual: above 0.5 the
+// titles are on the subject, below it come car-ban notices for "Formula 1"
+// and weather reports for "climat").
 var Similar = 0.5
 
 // matchStore is the store's optional full-text match of article titles.

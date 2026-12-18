@@ -29,6 +29,7 @@ func TestBuildLive(t *testing.T) {
 		"maths|mathématiques|mathematics|theorem|théorème|mathematician|Mathematik",
 		"écologie|climat|climate|environnement|environment|biodiversité|biodiversity|Klimawandel|cambio climático|COP",
 		"IA|intelligence artificielle|AI|artificial intelligence|KI|OpenAI|Anthropic|ChatGPT|LLM",
+		"climat", "tech",
 	}, Since: 7 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
