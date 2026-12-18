@@ -14,7 +14,7 @@ services:
       # The tunnel sets CF-Connecting-IP: trust it only because sismo is unreachable otherwise.
       SISMO_TRUST_PROXY: "1"
       SISMO_ROBOTS: ${SISMO_ROBOTS:-allow}
-    # Drop the port compose.yaml publishes (!reset: Docker Compose 2.24 or later). Eriphe on another machine of the LAN: publish
+    # Drop the port compose.yaml publishes (!reset: Docker Compose 2.24 or later). An MCP client on another machine of the LAN: publish
     # "127.0.0.1:8080:8080" here instead, or call it through the tunnel with the token.
     ports: !reset []
 
