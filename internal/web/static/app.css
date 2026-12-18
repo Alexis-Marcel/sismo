@@ -188,3 +188,11 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-t
   .figures div:nth-child(4) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .pulse { display: none; } * { transition: none !important; } }
+
+/* language switch */
+.langs { display: flex; gap: 2px; margin-left: 28px; align-self: center; }
+.langs button { color: var(--muted); font: 500 10.5px/1 var(--mono); letter-spacing: .08em; padding: 4px 6px; border: 1px solid transparent; border-radius: 3px; }
+.langs button:hover { color: var(--text-2); }
+.langs button[aria-pressed="true"] { color: var(--text); border-color: var(--line-2); }
+.group .nolink { display: block; padding: 6px 0; }
+.bar .figures { margin-left: auto; }

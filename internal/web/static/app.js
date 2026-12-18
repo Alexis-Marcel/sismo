@@ -1,6 +1,12 @@
 // sismo's page: polls the JSON every minute and redraws. No framework, no
 // external request; the world's shapes and country positions come projected
 // in world.json.
+//
+// Everything the page shows from the API comes from the outside world
+// (headlines, outlet names, URLs): it only ever enters the page as text
+// nodes or attribute values through el(), never as HTML, and links go
+// through safeURL. The page speaks French by default and English on demand
+// (the FR/EN switch, remembered in localStorage); every UI string is in TEXT.
 "use strict";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -20,28 +26,162 @@ const state = {
   trail: [], // the detail views opened, the current last: ["event", id] or ["story", id]
 };
 
+/* ---------- language ---------- */
+
+const TEXT = {
+  fr: {
+    title: "sismo · le sismographe du monde",
+    sub: "Le sismographe du monde",
+    fEvents: "Sujets · 24 h", fArticles: "Articles · 24 h", fRising: "En hausse", fCountries: "Pays des médias",
+    mapLabel: "Carte du monde des sujets", mapImg: "Sujets par pays",
+    legendOne: "Un sujet, sur le pays qu'il concerne", legendSize: "Taille : score de couverture", legendRising: "En hausse",
+    unplaced: (n) => `${n} sujets sans lieu sont seulement listés`,
+    viewNav: "Vue", tabTop: "À la une", tabLines: "Fils d'actualité", topicNav: "Thème",
+    linesHead: "Sujets suivis sur plusieurs jours · 7 derniers jours · médias par jour sur 14 jours",
+    back: "← Retour", backStory: "← Sujet", backLine: "← Fil", backTop: "← À la une", backLines: "← Fils d'actualité",
+    stripLabel: "Activité", stripSub: "articles publiés par quart d'heure · dernières 24 heures",
+    stripNow: (p, l, m) => `dernier quart d'heure ${p} · en cours ${l} · pic ${m} · UTC`,
+    all: "Tous",
+    topics: { geopolitics: "Géopolitique", politics: "Politique", economy: "Économie", tech: "Tech", ai: "IA", science: "Science", climate: "Climat", health: "Santé", culture: "Culture", sport: "Sport", other: "Autre" },
+    trends: { new: "nouveau", rising: "en hausse", steady: "stable", fading: "en baisse" },
+    rising: "EN HAUSSE", risingWord: "En hausse", firstSeen: "vu pour la première fois",
+    outlets: (n) => `${n} médias`, outlet: (n) => `${n} ${n > 1 ? "médias" : "média"}`, countries: (n) => `${n} pays`,
+    sources: (n) => `${n} sources`, events: (n) => `${n} événements`, today: (n) => `${n} aujourd'hui`,
+    outlets24h: "médias sur les dernières 24 heures",
+    unknown: "Inconnu",
+    gone: "Cet événement n'est plus conservé : les événements plus anciens que la rétention sont effacés.",
+    goneLine: "Ce fil n'est plus conservé.",
+    score: "Score", articles: "Articles", outletsK: "Médias", perHour: "Par heure",
+    about: "Lieux", languages: "Langues", seen: "Vu",
+    seenLine: (a, b) => `pour la première fois ${a}, en dernier ${b}`,
+    ago: (d) => `il y a ${d}`, min: "min", h: "h", d: "j",
+    live: "Direct", lookingLive: "recherche d'une chaîne…", noLive: "aucune chaîne en direct", na: "indisponible",
+    tryYT: "Essayer sur YouTube", checked: "vérifié à l'instant", watch: "▶ Regarder en direct", onAir: "À l'antenne",
+    also: "Aussi", international: "internationale", liveTitle: (n) => `${n} en direct`,
+    noLines: "Aucun fil pour l'instant. Les sujets sont reliés d'un jour à l'autre au fil des événements : les premiers apparaissent après quelques heures de lecture.",
+    day: (n) => `jour ${n}`, dayK: "Jour", eventsK: "Événements", last24: "Dernières 24 h",
+    storyline: "Fil", perDayUTC: "médias par jour · UTC", todayAxis: "aujourd'hui",
+    smaller: (n) => `+ ${n} plus petits`,
+    updated: (t) => `mis à jour à ${t} UTC`, offline: "hors ligne, nouvelle tentative",
+    langSwitch: "Langue",
+  },
+  en: {
+    title: "sismo · the world's seismograph",
+    sub: "The world's seismograph",
+    fEvents: "Stories · 24 h", fArticles: "Articles · 24 h", fRising: "Rising", fCountries: "Outlet countries",
+    mapLabel: "World map of the stories", mapImg: "Stories by country",
+    legendOne: "One story, on the country it is about", legendSize: "Size: coverage score", legendRising: "Rising",
+    unplaced: (n) => `${n} stories without a place are listed only`,
+    viewNav: "View", tabTop: "Top stories", tabLines: "Storylines", topicNav: "Topic",
+    linesHead: "Stories followed over days · last 7 days · outlets per day over 14 days",
+    back: "← Back", backStory: "← Story", backLine: "← Storyline", backTop: "← Top stories", backLines: "← Storylines",
+    stripLabel: "Activity", stripSub: "articles published per 15 minutes · last 24 hours",
+    stripNow: (p, l, m) => `last quarter hour ${p} · in progress ${l} · peak ${m} · UTC`,
+    all: "All",
+    topics: { geopolitics: "Geopolitics", politics: "Politics", economy: "Economy", tech: "Tech", ai: "AI", science: "Science", climate: "Climate", health: "Health", culture: "Culture", sport: "Sport", other: "Other" },
+    trends: { new: "new", rising: "rising", steady: "steady", fading: "fading" },
+    rising: "RISING", risingWord: "Rising", firstSeen: "first seen",
+    outlets: (n) => `${n} outlets`, outlet: (n) => `${n} outlet${n > 1 ? "s" : ""}`, countries: (n) => `${n} countries`,
+    sources: (n) => `${n} sources`, events: (n) => `${n} events`, today: (n) => `${n} today`,
+    outlets24h: "outlets over the last 24 hours",
+    unknown: "Unknown",
+    gone: "This event is no longer kept: events older than the retention are dropped.",
+    goneLine: "This storyline is no longer kept.",
+    score: "Score", articles: "Articles", outletsK: "Outlets", perHour: "Per hour",
+    about: "About", languages: "Languages", seen: "Seen",
+    seenLine: (a, b) => `first ${a}, last ${b}`,
+    ago: (d) => `${d} ago`, min: "min", h: "h", d: "d",
+    live: "Live", lookingLive: "looking for a channel…", noLive: "no channel live now", na: "not available",
+    tryYT: "Try on YouTube", checked: "checked just now", watch: "▶ Watch live", onAir: "On air",
+    also: "Also", international: "international", liveTitle: (n) => `${n} live`,
+    noLines: "No storyline yet. Stories are linked across days as events come in: the first appear after a few hours of reading.",
+    day: (n) => `day ${n}`, dayK: "Day", eventsK: "Events", last24: "Last 24 h",
+    storyline: "Storyline", perDayUTC: "outlets per day · UTC", todayAxis: "today",
+    smaller: (n) => `+ ${n} smaller`,
+    updated: (t) => `updated ${t} UTC`, offline: "offline, retrying",
+    langSwitch: "Language",
+  },
+};
+const LOCALE = { fr: "fr-FR", en: "en-GB" };
+
+function savedLang() {
+  try { const l = localStorage.getItem("sismo.lang"); if (l in TEXT) return l; } catch (_) { /* storage off */ }
+  return "fr";
+}
+let lang = savedLang();
+let fmt = new Intl.NumberFormat(LOCALE[lang]);
+
+// t is the UI string key in the current language; a function is called with args.
+function t(key, ...args) {
+  const v = TEXT[lang][key] ?? TEXT.en[key] ?? key;
+  return typeof v === "function" ? v(...args) : v;
+}
+const topicName = (k) => TEXT[lang].topics[k] || k;
+const trendName = (k) => TEXT[lang].trends[k] || k;
+const num = (n) => fmt.format(n);
+const dec = (n) => new Intl.NumberFormat(LOCALE[lang], { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n);
+const date = (d, o) => d.toLocaleDateString(LOCALE[lang], { timeZone: "UTC", ...o });
+const hhmm = (d) => d.toLocaleTimeString(LOCALE[lang], { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+
+/* ---------- safe DOM ---------- */
+
+// safeURL is u when it is an absolute http(s) URL, null otherwise
+// (javascript:, data: and the like never reach an href or a src).
+function safeURL(u) {
+  if (typeof u !== "string" || !u) return null;
+  try {
+    const p = new URL(u);
+    return p.protocol === "https:" || p.protocol === "http:" ? p.href : null;
+  } catch (_) { return null; }
+}
+
+// YouTube embeds are the only frames the page opens (the CSP says the same).
+function safeEmbed(u) {
+  const s = safeURL(u);
+  if (!s) return null;
+  const h = new URL(s);
+  return h.protocol === "https:" && (h.host === "www.youtube.com" || h.host === "www.youtube-nocookie.com") && h.pathname.startsWith("/embed/") ? s : null;
+}
+
+// el builds an element: attributes are set as values (href and src through
+// safeURL, style through the CSSOM), children are nodes or text, never HTML.
 function el(tag, attrs, ...kids) {
   const svg = ["svg", "g", "path", "circle", "line", "text", "rect"].includes(tag);
   const n = svg ? document.createElementNS(NS, tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k === "on") for (const [e, f] of Object.entries(v)) n.addEventListener(e, f);
+    else if (k === "style") n.style.cssText = v;
+    else if (k === "href" || k === "src") { const u = safeURL(v); if (u) n.setAttribute(k, u); }
+    else if (/^on/i.test(k)) continue;
     else n.setAttribute(k, v);
   }
-  for (const k of kids.flat()) if (k !== null && k !== undefined) n.append(k);
+  for (const k of kids.flat()) if (k !== null && k !== undefined) n.append(typeof k === "object" ? k : String(k));
   return n;
 }
 
-const fmt = new Intl.NumberFormat("en-US");
-const name = (c) => (c && state.world && state.world.names[c]) || c || "Unknown";
-
-function ago(t, now = state.now) {
-  const m = Math.max(0, Math.round((now - new Date(t)) / 60000));
-  if (m < 60) return m + " min";
-  const h = Math.floor(m / 60);
-  if (h >= 24) return Math.floor(h / 24) + " d";
-  return h < 6 && m % 60 ? `${h} h ${String(m % 60).padStart(2, "0")}` : h + " h";
+// name is a country's name in the current language (the browser's own
+// names), world.json's English name when the browser has none.
+let regions = null;
+function name(c) {
+  if (!c) return t("unknown");
+  try {
+    regions ??= new Intl.DisplayNames([LOCALE[lang]], { type: "region", fallback: "none" });
+    const n = regions.of(c);
+    if (n) return n;
+  } catch (_) { /* no DisplayNames, or not a region code */ }
+  return (state.world && state.world.names[c]) || c;
 }
+
+// age is how long ago t was, short: "12 min", "1 h 31", "3 j".
+function age(t0, now = state.now) {
+  const m = Math.max(0, Math.round((now - new Date(t0)) / 60000));
+  if (m < 60) return `${m} ${t("min")}`;
+  const h = Math.floor(m / 60);
+  if (h >= 24) return `${Math.floor(h / 24)} ${t("d")}`;
+  return h < 6 && m % 60 ? `${h} ${t("h")} ${String(m % 60).padStart(2, "0")}` : `${h} ${t("h")}`;
+}
+const ago = (t0) => t("ago", age(t0));
 
 async function get(url) {
   const r = await fetch(url, { credentials: "same-origin", cache: "no-store" });
@@ -125,7 +265,7 @@ function drawMarks() {
   $("labels").replaceChildren(...labels);
 
   const unplaced = state.events.length - placed.length;
-  $("unplaced").textContent = unplaced ? `${unplaced} stories without a place are listed only` : "";
+  $("unplaced").textContent = unplaced ? t("unplaced", num(unplaced)) : "";
   focus();
 }
 
@@ -147,7 +287,7 @@ function hover(id, ev) {
   if (!e) { tip.hidden = true; return; }
   tip.replaceChildren(
     el("b", null, e.title),
-    el("span", null, `${e.topic} · ${e.sources} sources · ${e.countries.length} countries · ${name(e.places[0])}`),
+    el("span", null, `${topicName(e.topic)} · ${t("sources", num(e.sources))} · ${t("countries", num(e.countries.length))} · ${name(e.places[0])}`),
   );
   tip.hidden = false;
   if (ev) moveTip(ev);
@@ -168,16 +308,17 @@ function moveTip(ev) {
 function drawTopics(topics) {
   const nav = $("topics");
   if (nav.childElementCount) return;
-  const all = [["", "All"], ...topics.map((t) => [t, t[0].toUpperCase() + t.slice(1)])];
-  nav.replaceChildren(...all.map(([t, label]) => el("button", {
-    type: "button", "aria-pressed": String(t === state.topic),
+  state.topics = topics;
+  const all = [["", t("all")], ...topics.map((k) => [k, topicName(k)])];
+  nav.replaceChildren(...all.map(([k, label]) => el("button", {
+    type: "button", "aria-pressed": String(k === state.topic),
     on: { click: (ev) => {
-      state.topic = t;
+      state.topic = k;
       state.rising = undefined; // a new selection, not new rising stories: no pulse
       nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === ev.currentTarget)));
       refresh();
     } },
-  }, label === "Ai" ? "AI" : label)));
+  }, label)));
 }
 
 function drawList() {
@@ -188,12 +329,12 @@ function drawList() {
   },
   el("span", { class: "rank" }, String(i + 1).padStart(2, "0")),
   el("div", { class: "title", title: e.title }, e.title),
-  el("div", { class: "score" }, e.score.toFixed(1), e.rising ? el("small", null, "RISING") : null,
-    el("small", { class: "age", title: "first seen" }, ago(e.first_seen))),
+  el("div", { class: "score" }, dec(e.score), e.rising ? el("small", null, t("rising")) : null,
+    el("small", { class: "age", title: t("firstSeen") }, age(e.first_seen))),
   el("div", { class: "meta" },
-    el("span", { class: "topic" }, e.topic),
-    el("span", null, `${e.sources} outlets`),
-    el("span", { title: e.countries.map(name).join(", ") }, `${e.countries.length} countries`),
+    el("span", { class: "topic" }, topicName(e.topic)),
+    el("span", null, t("outlets", num(e.sources))),
+    el("span", { title: e.countries.map(name).join(", ") }, t("countries", num(e.countries.length))),
     e.places.length ? el("span", { title: e.places.map(name).join(", ") }, "→ " + e.places[0]) : null),
   )));
 }
@@ -218,7 +359,7 @@ function show() {
 function mount(...kids) {
   $("detail").replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined));
   const prev = state.trail[state.trail.length - 2];
-  $("back").textContent = prev ? (prev[0] === "story" ? "← Storyline" : "← Story") : state.view === "lines" ? "← Storylines" : "← Top stories";
+  $("back").textContent = prev ? (prev[0] === "story" ? t("backLine") : t("backStory")) : state.view === "lines" ? t("backLines") : t("backTop");
   $("list-view").hidden = true;
   $("detail-view").hidden = false;
   $("detail-view").scrollTop = 0;
@@ -235,31 +376,39 @@ async function showEvent(id) {
   let d;
   try { d = await get("api/event/" + id); } catch (err) {
     console.error(err);
-    if (current("event", id)) mount(el("p", { class: "empty" }, "This event is no longer kept: events older than the retention are dropped."));
+    if (current("event", id)) mount(el("p", { class: "empty" }, t("gone")));
     return;
   }
   if (!current("event", id)) return;
   const e = d.event;
   const stat = (k, v) => el("div", null, el("dt", null, k), el("dd", null, v));
-  const liveBox = el("section", { class: "live", "aria-label": "Live" },
-    el("div", { class: "live-head" }, el("b", null, "Live"), el("span", { class: "muted" }, "looking for a channel…")));
+  const liveBox = el("section", { class: "live", "aria-label": t("live") },
+    el("div", { class: "live-head" }, el("b", null, t("live")), el("span", { class: "muted" }, t("lookingLive"))));
   mount(
-    el("div", { class: "d-kicker" }, e.topic, e.rising ? el("span", { class: "warm" }, "Rising") : null),
+    el("div", { class: "d-kicker" }, topicName(e.topic), e.rising ? el("span", { class: "warm" }, t("risingWord")) : null),
     el("h1", { class: "d-title" }, e.title),
     el("dl", { class: "d-stats" },
-      stat("Score", e.score.toFixed(1)), stat("Articles", fmt.format(e.articles)),
-      stat("Outlets", fmt.format(e.sources)), stat("Per hour", e.velocity.toFixed(1))),
-    el("p", { class: "d-line" }, el("b", null, "About"), e.places.length ? e.places.slice(0, 6).map(name).join(", ") : "—"),
-    el("p", { class: "d-line" }, el("b", null, "Languages"), e.langs.join(" ") || "—"),
-    el("p", { class: "d-line" }, el("b", null, "Seen"), `first ${ago(e.first_seen)} ago, last ${ago(e.last_seen)} ago`),
+      stat(t("score"), dec(e.score)), stat(t("articles"), num(e.articles)),
+      stat(t("outletsK"), num(e.sources)), stat(t("perHour"), dec(e.velocity))),
+    el("p", { class: "d-line" }, el("b", null, t("about")), e.places.length ? e.places.slice(0, 6).map(name).join(", ") : "—"),
+    el("p", { class: "d-line" }, el("b", null, t("languages")), e.langs.join(" ") || "—"),
+    el("p", { class: "d-line" }, el("b", null, t("seen")), t("seenLine", ago(e.first_seen), ago(e.last_seen))),
     liveBox,
     el("div", null, d.groups.map((g) => el("section", { class: "group" },
-      el("h3", null, name(g.country), el("span", null, `${g.outlets} outlet${g.outlets > 1 ? "s" : ""}`)),
-      g.headlines.map((h) => el("a", { href: h.url, target: "_blank", rel: "noopener noreferrer" },
-        el("div", { class: "h", lang: h.lang || null }, h.title),
-        el("div", { class: "o" }, `${h.outlet} · ${h.lang || "?"} · ${ago(h.published)}`)))))),
+      el("h3", null, name(g.country), el("span", null, t("outlet", g.outlets))),
+      g.headlines.map((h) => headline(h))))),
   );
   drawLive(id, liveBox);
+}
+
+// headline is one article: a link when its URL is http(s), plain text otherwise.
+function headline(h) {
+  const kids = [
+    el("div", { class: "h", lang: /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(h.lang || "") ? h.lang : null }, h.title),
+    el("div", { class: "o" }, `${h.outlet} · ${h.lang || "?"} · ${ago(h.published)}`),
+  ];
+  const href = safeURL(h.url);
+  return href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, kids) : el("div", { class: "nolink" }, kids);
 }
 
 /* ---------- live ---------- */
@@ -270,37 +419,40 @@ async function drawLive(id, box) {
   let d;
   try { d = await get("api/live/" + id); } catch (err) { d = { channels: [] }; }
   if (!current("event", id) || !box.isConnected) return;
-  const head = el("div", { class: "live-head" }, el("b", null, "Live"));
+  const head = el("div", { class: "live-head" }, el("b", null, t("live")));
   const chs = d.channels || [];
-  const best = chs.find((c) => c.state === "live" && c.embed);
+  const best = chs.find((c) => c.state === "live" && safeEmbed(c.embed));
   if (!best) {
     const off = chs.length && chs.every((c) => c.state === "off");
-    head.append(el("span", { class: "muted" }, off ? "no channel live now" : "not available"));
-    box.replaceChildren(head, chs.length ? alternates(chs, "Try on YouTube") : "");
+    head.append(el("span", { class: "muted" }, off ? t("noLive") : t("na")));
+    box.replaceChildren(head, chs.length ? alternates(chs, t("tryYT")) : "");
     return;
   }
-  head.append(el("span", { class: "muted" }, "checked just now"));
+  head.append(el("span", { class: "muted" }, t("checked")));
   const frame = el("div", { class: "live-frame", hidden: "" });
   const watch = el("button", { type: "button", class: "watch", on: { click: () => {
+    const src = new URL(safeEmbed(best.embed));
+    src.searchParams.set("autoplay", "1");
+    src.searchParams.set("rel", "0");
     frame.replaceChildren(el("iframe", {
-      src: best.embed + "?autoplay=1&rel=0", title: best.name + " live",
+      src: src.href, title: t("liveTitle", best.name),
       allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "",
       referrerpolicy: "strict-origin-when-cross-origin",
     }));
     frame.hidden = false;
     watch.remove();
-  } } }, "▶ Watch live");
+  } } }, t("watch"));
   box.replaceChildren(head,
-    el("div", { class: "live-ch" }, el("span", { class: "on" }, "On air"), best.name,
-      el("small", null, [best.why || "international", best.lang, best.now_showing].filter(Boolean).join(" · "))),
+    el("div", { class: "live-ch" }, el("span", { class: "on" }, t("onAir")), best.name,
+      el("small", null, [best.why || t("international"), best.lang, best.now_showing].filter(Boolean).join(" · "))),
     watch, frame,
-    alternates(chs.filter((c) => c !== best), "Also"));
+    alternates(chs.filter((c) => c !== best), t("also")));
 }
 
 function alternates(chs, label) {
   if (!chs.length) return "";
   return el("div", { class: "live-alt" }, el("span", null, label),
-    chs.map((c) => el("a", { href: c.watch_url, target: "_blank", rel: "noopener noreferrer", title: c.why || "" },
+    chs.filter((c) => safeURL(c.watch_url)).map((c) => el("a", { href: c.watch_url, target: "_blank", rel: "noopener noreferrer", title: c.why || "" },
       c.name + (c.state === "live" ? " ●" : ""))));
 }
 
@@ -329,19 +481,18 @@ function spark(daily, cls) {
 function drawLines() {
   const list = $("lines");
   if (!state.stories.length) {
-    list.replaceChildren(el("li", { class: "empty" },
-      "No storyline yet. Stories are linked across days as events come in: the first appear after a few hours of reading."));
+    list.replaceChildren(el("li", { class: "empty" }, t("noLines")));
     return;
   }
   list.replaceChildren(...state.stories.map((s) => el("li", { "data-id": s.id, on: { click: () => openStory(s.id) } },
     el("div", { class: "title", title: s.title }, s.title),
     spark(s.daily, "spark"),
     el("div", { class: "meta" },
-      el("span", { class: "topic" }, s.topic),
-      el("span", null, "day " + s.day),
-      el("span", { class: "trend " + s.trend }, s.trend),
-      el("span", null, `${s.events} events`),
-      el("span", { title: "outlets over the last 24 hours" }, `${fmt.format(s.sources_24h)} today`)),
+      el("span", { class: "topic" }, topicName(s.topic)),
+      el("span", null, t("day", num(s.day))),
+      el("span", { class: "trend " + s.trend }, trendName(s.trend)),
+      el("span", null, t("events", num(s.events))),
+      el("span", { title: t("outlets24h") }, t("today", num(s.sources_24h)))),
   )));
 }
 
@@ -349,29 +500,28 @@ async function showStory(id) {
   let d;
   try { d = await get("api/story/" + id); } catch (err) {
     console.error(err);
-    if (current("story", id)) mount(el("p", { class: "empty" }, "This storyline is no longer kept."));
+    if (current("story", id)) mount(el("p", { class: "empty" }, t("goneLine")));
     return;
   }
   if (!current("story", id)) return;
   const s = d.story;
   const stat = (k, v) => el("div", null, el("dt", null, k), el("dd", null, v));
   const first = new Date(state.now.getTime() - (s.daily.length - 1) * 86400000);
-  const short = (t) => t.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   mount(
-    el("div", { class: "d-kicker" }, "Storyline · " + s.topic, el("span", { class: "trend " + s.trend }, s.trend)),
+    el("div", { class: "d-kicker" }, t("storyline") + " · " + topicName(s.topic), el("span", { class: "trend " + s.trend }, trendName(s.trend))),
     el("h1", { class: "d-title" }, s.title),
     el("dl", { class: "d-stats" },
-      stat("Day", String(s.day)), stat("Events", fmt.format(s.events)),
-      stat("Outlets", fmt.format(s.sources)), stat("Last 24 h", fmt.format(s.sources_24h))),
+      stat(t("dayK"), num(s.day)), stat(t("eventsK"), num(s.events)),
+      stat(t("outletsK"), num(s.sources)), stat(t("last24"), num(s.sources_24h))),
     spark(s.daily, "d-spark"),
-    el("div", { class: "d-spark-axis" }, el("span", null, short(first)), el("span", null, "outlets per day · UTC"), el("span", null, "today")),
+    el("div", { class: "d-spark-axis" }, el("span", null, date(first, { day: "numeric", month: "short" })), el("span", null, t("perDayUTC")), el("span", null, t("todayAxis"))),
     d.timeline.map((day) => el("section", { class: "day" },
-      el("h3", null, new Date(day.day + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
-        el("span", null, `${fmt.format(day.sources)} outlets`)),
+      el("h3", null, date(new Date(day.day + "T00:00:00Z"), { weekday: "short", day: "numeric", month: "short" }),
+        el("span", null, t("outlets", num(day.sources)))),
       day.events.map((e) => el("button", { type: "button", on: { click: () => open(e.id) } },
         el("div", { class: "h" }, e.title),
-        el("div", { class: "o" }, [`${e.sources} outlets`, `${e.countries} countries`, e.places.length ? "→ " + e.places.map(name).join(", ") : ""].filter(Boolean).join(" · ")))),
-      day.more ? el("div", { class: "more" }, `+ ${day.more} smaller`) : null)),
+        el("div", { class: "o" }, [t("outlets", num(e.sources)), t("countries", num(e.countries)), e.places.length ? "→ " + e.places.map(name).join(", ") : ""].filter(Boolean).join(" · ")))),
+      day.more ? el("div", { class: "more" }, t("smaller", num(day.more))) : null)),
   );
 }
 
@@ -412,12 +562,12 @@ function drawStrip(a) {
   const since = new Date(a.since).getTime();
   const lines = [], ticks = [];
   for (let i = 0; i <= n; i++) {
-    const t = new Date(since + i * a.step_minutes * 60000);
-    if (t.getUTCMinutes() !== 0) continue;
+    const tm = new Date(since + i * a.step_minutes * 60000);
+    if (tm.getUTCMinutes() !== 0) continue;
     const x = i * step;
-    if (t.getUTCHours() % 3 === 0) {
+    if (tm.getUTCHours() % 3 === 0) {
       lines.push(el("line", { class: "hour", x1: x, x2: x, y1: 0, y2: H }));
-      ticks.push(el("span", { style: `left:${(x / W) * 100}%` }, String(t.getUTCHours()).padStart(2, "0") + ":00"));
+      ticks.push(el("span", { style: `left:${(x / W) * 100}%` }, String(tm.getUTCHours()).padStart(2, "0") + ":00"));
     }
   }
   svg.replaceChildren(
@@ -428,21 +578,60 @@ function drawStrip(a) {
   );
   $("ticks").replaceChildren(...ticks);
   const last = a.counts[n - 1], prev = a.counts[n - 2] || 0;
-  $("strip-now").textContent = `last quarter hour ${fmt.format(prev)} · in progress ${fmt.format(last)} · peak ${fmt.format(max)} · UTC`;
-  $("f-articles").textContent = fmt.format(a.counts.reduce((s, c) => s + c, 0));
+  $("strip-now").textContent = t("stripNow", num(prev), num(last), num(max));
+  $("f-articles").textContent = num(a.counts.reduce((s, c) => s + c, 0));
 }
 
 /* ---------- refresh ---------- */
 
 function clock() {
   const d = new Date();
-  $("f-date").textContent = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }) + " · UTC";
-  $("f-time").textContent = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  $("f-date").textContent = date(d, { weekday: "short", day: "numeric", month: "short" }) + " · UTC";
+  $("f-time").textContent = hhmm(d);
+}
+
+/* ---------- language switch ---------- */
+
+// texts puts the page's fixed strings in the current language: an element
+// with data-t gets the text, data-t-label its aria-label.
+function texts() {
+  document.documentElement.lang = lang;
+  document.title = t("title");
+  document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = t(n.dataset.t); });
+  document.querySelectorAll("[data-t-label]").forEach((n) => n.setAttribute("aria-label", t(n.dataset.tLabel)));
+  document.querySelectorAll("#lang button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+}
+
+function setLang(l) {
+  if (!(l in TEXT) || l === lang) return;
+  lang = l;
+  fmt = new Intl.NumberFormat(LOCALE[lang]);
+  regions = null;
+  try { localStorage.setItem("sismo.lang", l); } catch (_) { /* storage off */ }
+  texts();
+  clock();
+  redraw();
+  if (!$("detail-view").hidden && state.trail.length) show();
+}
+
+// redraw draws the last data again, in the current language.
+function redraw() {
+  if (state.topics) { $("topics").replaceChildren(); drawTopics(state.topics); }
+  if (state.world) { state.rising = undefined; drawMarks(); }
+  drawList();
+  drawLines();
+  if (state.act) {
+    drawStrip(state.act);
+    $("f-events").textContent = num(state.act.events);
+    $("f-rising").textContent = num(state.act.rising);
+    $("f-countries").textContent = num(state.act.countries);
+  }
+  if (state.loaded) $("updated").textContent = t("updated", hhmm(state.now));
 }
 
 async function refresh() {
   try {
-    const q = state.topic ? "&topic=" + state.topic : "";
+    const q = state.topic ? "&topic=" + encodeURIComponent(state.topic) : "";
     const [ev, act, st] = await Promise.all([get("api/events?limit=300" + q), get("api/activity"),
       get("api/stories").catch(() => ({ stories: [] }))]);
     state.now = new Date(ev.now);
@@ -452,18 +641,22 @@ async function refresh() {
     drawList();
     state.stories = st.stories;
     drawLines();
+    state.act = act;
     drawStrip(act);
-    $("f-events").textContent = fmt.format(act.events);
-    $("f-rising").textContent = fmt.format(act.rising);
-    $("f-countries").textContent = fmt.format(act.countries);
-    $("updated").textContent = "updated " + state.now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
+    $("f-events").textContent = num(act.events);
+    $("f-rising").textContent = num(act.rising);
+    $("f-countries").textContent = num(act.countries);
+    state.loaded = true;
+    $("updated").textContent = t("updated", hhmm(state.now));
   } catch (err) {
     console.error(err);
-    $("updated").textContent = "offline, retrying";
+    $("updated").textContent = t("offline");
   }
 }
 
 async function start() {
+  texts();
+  document.querySelectorAll("#lang button").forEach((b) => b.addEventListener("click", () => setLang(b.dataset.lang)));
   clock();
   setInterval(clock, 15000);
   $("back").addEventListener("click", close);

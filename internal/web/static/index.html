@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sismo · the world's seismograph</title>
+<title>sismo · le sismographe du monde</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 8h3l2-5 3 10 2-5h4' fill='none' stroke='%23c8d3dc' stroke-width='1.5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -12,24 +12,27 @@
   <div class="brand">
     <svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 3 10 2-5h4"/></svg>
     <span class="name">SISMO</span>
-    <span class="sub">The world's seismograph</span>
+    <span class="sub" data-t="sub">Le sismographe du monde</span>
   </div>
   <dl class="figures">
-    <div><dt>Stories · 24 h</dt><dd id="f-events">—</dd></div>
-    <div><dt>Articles · 24 h</dt><dd id="f-articles">—</dd></div>
-    <div><dt>Rising</dt><dd id="f-rising" class="warm">—</dd></div>
-    <div><dt>Outlet countries</dt><dd id="f-countries">—</dd></div>
+    <div><dt data-t="fEvents">Stories · 24 h</dt><dd id="f-events">—</dd></div>
+    <div><dt data-t="fArticles">Articles · 24 h</dt><dd id="f-articles">—</dd></div>
+    <div><dt data-t="fRising">Rising</dt><dd id="f-rising" class="warm">—</dd></div>
+    <div><dt data-t="fCountries">Outlet countries</dt><dd id="f-countries">—</dd></div>
     <div class="clock"><dt id="f-date">—</dt><dd id="f-time">—</dd></div>
   </dl>
+  <nav id="lang" class="langs" data-t-label="langSwitch">
+    <button type="button" data-lang="fr">FR</button><button type="button" data-lang="en">EN</button>
+  </nav>
 </header>
 
 <main>
-  <section class="map" aria-label="World map of the stories">
-    <svg id="map" role="img" aria-label="Stories by country"></svg>
+  <section class="map" data-t-label="mapLabel">
+    <svg id="map" role="img" data-t-label="mapImg"></svg>
     <div class="legend">
-      <span><i class="dot"></i>One story, on the country it is about</span>
-      <span><i class="dot big"></i>Size: coverage score</span>
-      <span><i class="dot warm"></i>Rising</span>
+      <span><i class="dot"></i><span data-t="legendOne"></span></span>
+      <span><i class="dot big"></i><span data-t="legendSize"></span></span>
+      <span><i class="dot warm"></i><span data-t="legendRising"></span></span>
       <span id="unplaced" class="muted"></span>
     </div>
     <div id="tip" class="tip" hidden></div>
@@ -38,28 +41,28 @@
   <aside class="panel">
     <div id="list-view">
       <div class="panel-head">
-        <nav class="tabs" role="tablist" aria-label="View">
-          <button type="button" role="tab" id="tab-top" aria-selected="true">Top stories</button>
-          <button type="button" role="tab" id="tab-lines" aria-selected="false">Storylines</button>
+        <nav class="tabs" role="tablist" data-t-label="viewNav">
+          <button type="button" role="tab" id="tab-top" aria-selected="true" data-t="tabTop">Top stories</button>
+          <button type="button" role="tab" id="tab-lines" aria-selected="false" data-t="tabLines">Storylines</button>
         </nav>
         <span class="muted" id="updated"></span>
       </div>
-      <nav id="topics" class="topics" aria-label="Topic"></nav>
+      <nav id="topics" class="topics" data-t-label="topicNav"></nav>
       <ol id="list" class="list"></ol>
-      <div id="lines-head" class="lines-head" hidden>Stories followed over days · last 7 days · outlets per day over 14 days</div>
+      <div id="lines-head" class="lines-head" hidden data-t="linesHead"></div>
       <ol id="lines" class="list lines" hidden></ol>
     </div>
     <div id="detail-view" hidden>
-      <button id="back" class="back" type="button">← Back</button>
+      <button id="back" class="back" type="button" data-t="back">← Back</button>
       <article id="detail"></article>
     </div>
   </aside>
 </main>
 
-<footer class="strip" aria-label="Activity">
+<footer class="strip" data-t-label="stripLabel">
   <div class="strip-head">
-    <span class="label">Activity</span>
-    <span class="muted">articles published per 15 minutes · last 24 hours</span>
+    <span class="label" data-t="stripLabel">Activity</span>
+    <span class="muted" data-t="stripSub"></span>
     <span class="now" id="strip-now"></span>
   </div>
   <svg id="seismo" preserveAspectRatio="none"></svg>
