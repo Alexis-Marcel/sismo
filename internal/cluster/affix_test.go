@@ -39,3 +39,15 @@ func TestAffixesStripOutletFrames(t *testing.T) {
 		t.Error("stripped to nothing")
 	}
 }
+
+// A batch that failed to embed takes its titles' counts back.
+func TestAffixUnobserve(t *testing.T) {
+	var x affixes
+	for range 3 {
+		x.observe("example.org", "A story - Example News")
+		x.unobserve("example.org", "A story - Example News")
+	}
+	if len(x.n) != 0 {
+		t.Fatalf("counts left: %v", x.n)
+	}
+}

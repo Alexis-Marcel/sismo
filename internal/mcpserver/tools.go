@@ -85,6 +85,8 @@ type statusOut struct {
 	Risen     int         `json:"events_risen"`
 	LastPrune string      `json:"last_prune,omitempty"`
 	Today     int         `json:"events_24h"`
+	Backlog   int         `json:"backlog,omitempty"`
+	Cluster   string      `json:"cluster_error,omitempty"`
 }
 
 // --- Tools ---
@@ -177,6 +179,7 @@ func (s *Server) addTools() {
 						LastError: x.LastError, Failures: x.Failures, Fetches: x.Fetches, Fetched: x.Fetched, New: x.New, Changed: x.Changed, Risen: x.Risen})
 				}
 				out.Fetched, out.New, out.Changed, out.Risen, out.LastPrune = st.Fetched, st.New, st.Changed, st.Risen, stamp(st.Pruned)
+				out.Backlog, out.Cluster = st.Backlog, st.ClusterError
 			}
 			n, err := s.countEvents(ctx, now.Add(-24*time.Hour))
 			if err != nil {

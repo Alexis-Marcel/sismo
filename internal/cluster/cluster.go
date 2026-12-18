@@ -285,6 +285,11 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 	c.mu.Unlock()
 	vecs, err := c.emb.Embed(ctx, texts)
 	if err != nil {
+		c.mu.Lock()
+		for _, a := range arts {
+			c.affixes.unobserve(a.Source, a.Title)
+		}
+		c.mu.Unlock()
 		return nil, nil, fmt.Errorf("cluster: embed: %w", err)
 	}
 	if len(vecs) != len(arts) {

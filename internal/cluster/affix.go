@@ -67,6 +67,27 @@ func (x *affixes) observe(source, title string) {
 	}
 }
 
+// unobserve takes back what observe counted for a title, when its batch
+// failed and will come again (an embedder outage must not inflate the counts).
+func (x *affixes) unobserve(source, title string) {
+	for _, c := range cuts(title) {
+		if c.at > 0 {
+			x.dec(headKey(source, title[:c.at]))
+		}
+		if c.next > 0 && c.next < len(title) {
+			x.dec(tailKey(source, title[c.next:]))
+		}
+	}
+}
+
+func (x *affixes) dec(k string) {
+	if x.n[k] > 1 {
+		x.n[k]--
+	} else {
+		delete(x.n, k)
+	}
+}
+
 // strip removes the longest head and tail the outlet repeats (seen at least
 // twice) or that name the outlet, keeping a non-empty middle.
 func (x *affixes) strip(source, title string) string {
