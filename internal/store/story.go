@@ -59,7 +59,7 @@ const storyEntryCols = `event_id, story_id, title, topic, first_seen, last_seen,
 
 // StoryEntries returns the storyline entries last seen since then.
 func (s *Store) StoryEntries(ctx context.Context, since time.Time, centroids bool) ([]story.Entry, error) {
-	return s.queryEntries(ctx, centroids, `WHERE last_seen >= ? ORDER BY first_seen, event_id`, ms(since))
+	return s.queryEntries(ctx, centroids, `last_seen >= ? ORDER BY first_seen, event_id`, ms(since))
 }
 
 // SaveStoryEntries inserts or replaces the entries by event id.
@@ -126,7 +126,7 @@ func (s *Store) Storyline(ctx context.Context, id int64) (story.Line, []story.En
 	if len(ls) == 0 {
 		return story.Line{}, nil, ErrNotFound
 	}
-	es, err := s.queryEntries(ctx, false, `WHERE story_id = ? ORDER BY first_seen, event_id`, id)
+	es, err := s.queryEntries(ctx, false, `story_id = ? ORDER BY first_seen, event_id`, id)
 	return ls[0], es, err
 }
 
@@ -174,7 +174,11 @@ func (s *Store) queryLines(ctx context.Context, where string, args ...any) ([]st
 	return out, rows.Err()
 }
 
-func (s *Store) queryEntries(ctx context.Context, centroids bool, where string, args ...any) ([]story.Entry, error) {
+// queryEntries reads the entries cond selects (a condition, then its ORDER
+// BY). The entries of events merged into another (emptied: last seen at the
+// epoch) are left out: their articles and outlets now count in the event that
+// absorbed them, so they would count twice.
+func (s *Store) queryEntries(ctx context.Context, centroids bool, cond string, args ...any) ([]story.Entry, error) {
 	if err := s.ensureStories(ctx); err != nil {
 		return nil, err
 	}
@@ -182,7 +186,8 @@ func (s *Store) queryEntries(ctx context.Context, centroids bool, where string, 
 	if centroids {
 		cols += ", centroid"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM story_events `+strings.TrimSpace(where), args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM story_events
+		WHERE event_id NOT IN (SELECT id FROM events WHERE last_seen = 0) AND `+strings.TrimSpace(cond), args...)
 	if err != nil {
 		return nil, err
 	}
