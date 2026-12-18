@@ -20,7 +20,10 @@ RSS, HN, arXiv  dedupe       model (Ollama   clustering     countries,    told t
    title.
 3. **Embeddings**: each new title becomes a vector of a multilingual model, so « Séisme au
    Japon », "Japan earthquake" and « 日本で地震 » land close together. The model is served over HTTP
-   by an OpenAI-compatible `/v1/embeddings` endpoint: an Ollama sidecar (`bge-m3`) or an API.
+   by an OpenAI-compatible `/v1/embeddings` endpoint: an Ollama sidecar or an API. The recommended
+   model is `paraphrase-multilingual`: on short headlines it separated "the same story in another
+   language" from "another story on the same subject" better than `bge-m3`, which merged distinct
+   stories (measured on a real day), and it is about three times faster on a CPU.
 4. **Events**: an article joins the active event whose centroid is closest, above a similarity
    threshold, or starts a new one. An event is one story, told by every outlet in every language.
 5. **Score**: how many distinct outlets and outlet countries tell it, and how fast it grows
@@ -33,23 +36,30 @@ News is pruned after the retention period: sismo keeps the world's recent memory
 ## Tools and resources
 
 Every tool only reads (`readOnlyHint: true`, `openWorldHint: false`: it reaches no address the
-caller gives).
+caller gives). `world_live` is the exception in practice: it asks YouTube whether its channels are
+live (see below).
 
 | Tool | What |
 |---|---|
-| `world_events` | the most important events, by period, topic, outlet country, country it is about, or rising only |
-| `world_event` | one event by its `id`: its numbers and its articles (titles, outlets, languages, links), grouped by outlet country |
-| `world_compare` | how one event is told by outlets of different countries, their headlines side by side: where the accounts diverge |
-| `world_search` | the articles whose title or summary match words, the newest first |
-| `world_status` | the sources and their last fetch, counts, the embedding model, the last pass |
+| `world_events` | the most important events, by period (`since`), `topic`, outlet `country`, `place` (country it is about), or `rising` only. Compact by default: `id`, `title`, `topic`, `score`, `articles`, `sources`, `countries` (a count), `top_countries` (the 5 outlet countries with most articles), `rising`, `growth`, `first_seen`, `last_seen` and one `headline`. `detail: true` gives the full shape: every country, languages, places, velocity, 3 headlines |
+| `world_event` | one event by its `id`: its numbers and its articles by outlet country (headline, outlet, language, URL, `published`); copies of one syndicated headline show once, with `copies: n` |
+| `world_compare` | how each outlet country tells one event: its outlets' headlines and summaries in their own language, with `published` and `copies`. sismo does not compare: the model does |
+| `world_search` | articles holding every word as a whole word (a capitalised word such as `AI` or `EU` matches only capitals), with the stories they belong to; articles of stories covered by 2 outlets or more first, then the newest. `min_sources` keeps only stories covered by at least that many outlets |
+| `world_status` | each source (interval, last fetch, last error, counts since start), the totals, and `events_24h`: the true number of stories seen in the last 24 hours |
+| `world_live` | live TV news channels to watch a story: about 50 official broadcasters' free 24/7 YouTube streams in 15 languages, ranked for an `event_id` (the countries it is about, then its outlets', then international channels) or a `country` and `lang`. Each with `live_now` and `now_showing` (checked on demand, at most every 30 minutes), a `watch_url` and an `embed_url` for an iframe |
+
+**`growth`** is the pace of distinct outlets taking up the story in the last 2 hours against the 6
+hours before: `1` steady, above `1` accelerating (`3` is three times the pace), below `1` fading,
+`0` no new outlet in the last 2 hours. `rising` is the engine's flag against the story's own
+baseline; `growth` says how fast it moves right now.
 
 Topics: `geopolitics`, `politics`, `economy`, `tech`, `ai`, `science`, `climate`, `health`,
 `culture`, `sport`, `other`. Countries are ISO 3166-1 alpha-2 codes (`FR`, `US`).
 
 | Resource | What |
 |---|---|
-| `world://rising` | the events rising over the last 6 hours, `{"updated", "last_risen", "just_rose", "events": [...]}`, each event as `world_events` gives it, with its stable `id`. **Subscribable**: `resources/subscribe`, then `notifications/resources/updated` when events start rising (`just_rose`: their ids) |
-| `world://today` | the 30 most important events of the last 24 hours |
+| `world://rising` | the events rising over the last 6 hours, `{"updated", "last_risen", "just_rose", "events": [...]}`, each event in `world_events`' compact shape, with its stable `id`. **Subscribable**: `resources/subscribe`, then `notifications/resources/updated` when events start rising (`just_rose`: their ids) |
+| `world://today` | the 30 most important events of the last 24 hours, same shape |
 
 Over HTTP the server is stateless, as Eriphe's own servers are: a subscriber is sure to hear the
 notifications over stdio only; over HTTP it should also read `world://rising` again every few
@@ -63,7 +73,7 @@ minutes (a read of SQLite, no model).
 | `SISMO_ADDR` (`MCP_ADDR`), `-addr` | `:8080` | the HTTP address: MCP at `/mcp`, `GET /healthz` without the token |
 | `SISMO_DB`, `-db` | `./data/sismo.db` (`/data/sismo.db` in the image) | the SQLite file; its folder is made if missing |
 | `SISMO_EMBED_URL` | | base URL of an OpenAI-compatible embeddings API, to which `/v1/embeddings` is added (`http://ollama:11434`, `https://api.openai.com`). Without it, a hash embedder: it runs, but stories no longer cross languages |
-| `SISMO_EMBED_MODEL` | | the embedding model (`bge-m3` in the compose file): a multilingual one |
+| `SISMO_EMBED_MODEL` | | the embedding model, a multilingual one (`sismo-embed` in the compose file: `paraphrase-multilingual` with its threads capped) |
 | `SISMO_EMBED_KEY`, `SISMO_EMBED_KEY_FILE` | | the API's key, when it needs one (the file wins) |
 | `SISMO_EMBED_PREFIX` | | a text put before each title, for the models trained with one (e5: `query: `) |
 | `SISMO_SOURCES` | all | the sources to run, by commas: `gdelt,rss,hn,arxiv` |
@@ -71,13 +81,16 @@ minutes (a read of SQLite, no model).
 | `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins); without one, sismo warns that anyone who reaches it can use it |
 | `SISMO_RETENTION` | `14d` | how long news is kept: days (`14d`) or a duration (`72h`) |
 | `-once` | | fetch every source once, print the top stories and exit: to try a configuration |
+| `SISMO_SERVE_ONLY`, `-serve-only` | | serve MCP on the database as it is, reading no source and needing no model: a snapshot, a demo |
 
 Changing the embedding model makes the stored vectors meaningless: start from an empty database.
 
 ## Running
 
 With Docker Compose and a local model ([deploy/compose.yaml](deploy/compose.yaml): sismo, Ollama,
-and a one-shot service that pulls `bge-m3`; about 2 GB of RAM, no GPU):
+and a one-shot service that pulls `paraphrase-multilingual` and wraps it as `sismo-embed` with
+`PARAMETER num_thread` (`SISMO_EMBED_THREADS`, default 4): on a CPU-only Ollama with every core,
+embedding slows tenfold when the machine is busy. About 1 GB of RAM, no GPU):
 
 ```sh
 cd deploy
@@ -109,7 +122,8 @@ claude mcp add --transport http sismo http://localhost:8080/mcp \
 Or over stdio, with a local binary:
 
 ```sh
-claude mcp add sismo -e SISMO_EMBED_URL=http://localhost:11434 -- /path/to/sismo
+claude mcp add sismo -e SISMO_EMBED_URL=http://localhost:11434 \
+  -e SISMO_EMBED_MODEL=paraphrase-multilingual -- /path/to/sismo
 ```
 
 ### In Eriphe
@@ -117,6 +131,14 @@ claude mcp add sismo -e SISMO_EMBED_URL=http://localhost:11434 -- /path/to/sismo
 Add it in Settings → Tools as a server of its own (`http://<host>:8080/mcp`, the bearer token),
 read only. A monitor on `world://rising` and three skills (the world this morning, what touches
 your projects, project ideas) make it Eriphe's watch on the world: [docs/eriphe.md](docs/eriphe.md).
+
+## Example
+
+A morning briefing was produced from a real day's data through these tools only: `world_events` to pick the stories, `world_event` for
+sources and dates, `world_compare` for how each country frames them. It held 10 facts across tech,
+geopolitics, politics and economy, each with what happened, why it matters, and, where outlets
+diverged, the headlines of each country side by side, with links to the articles. The skill that
+writes it is [docs/skills/le-monde-ce-matin](docs/skills/le-monde-ce-matin/SKILL.md).
 
 ## Development
 
@@ -127,5 +149,5 @@ docker build -t sismo:dev .
 ```
 
 `internal/model` is the contract between the packages: `source`, `store`, `embed`, `cluster`,
-`engine` and `mcpserver`. A tag `vX.Y.Z` publishes `ghcr.io/alexis-marcel/sismo` for amd64 and
+`engine`, `live` and `mcpserver`. A tag `vX.Y.Z` publishes `ghcr.io/alexis-marcel/sismo` for amd64 and
 arm64.
