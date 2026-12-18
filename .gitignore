@@ -1,0 +1,4 @@
+/sismo
+*.db
+*.db-*
+/data/
