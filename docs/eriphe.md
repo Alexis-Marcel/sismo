@@ -204,6 +204,12 @@ attention on the 1-5 scale where a world event is 2 at most, 3 only when it is t
 de la grève », and those that fade). Made by Eriphe, it maintains one node (`node`, the page you follow; its
 versions keep each morning); uploaded as is, each morning is a node of its own.
 
+It starts from `world_brief`: the person's country, neighbours and interests, which Eriphe
+infers from what it knows of them (never asked as a form) and passes on each call; sismo keeps
+no preference of its own unless a profile is saved with `world_profile` (several people can
+share one instance, each with a named profile; `world_brief {profile}`). `world_profile` set and
+delete are writes, like `world_watch`.
+
 ### « Ça touche mes projets »
 
 > Crée un skill `ca-touche-impots-crypto` : quand la veille du projet [[Impôts crypto]] voit une

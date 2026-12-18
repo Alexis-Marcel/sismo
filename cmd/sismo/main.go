@@ -106,7 +106,7 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	if cfg.ServeOnly {
 		log.Printf("sismo %s: serving %s as it is, no source read", cfg.Version, cfg.DB)
-		return serve(ctx, cfg, mcpserver.New(mcpserver.Options{Store: st, Version: cfg.Version}), st)
+		return serve(ctx, cfg, mcpserver.New(mcpserver.Options{Store: st, Version: cfg.Version, Embedder: briefEmbedder(cfg)}), st)
 	}
 	eng, srv, err := build(ctx, cfg, st)
 	if err != nil {
@@ -165,7 +165,7 @@ func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mc
 		return nil, nil, fmt.Errorf("load events: %w", err)
 	}
 	var eng *engine.Engine
-	srv := mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: cfg.Version})
+	srv := mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: cfg.Version, Embedder: emb})
 	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: cl, OnRisen: srv.Risen, OnChanged: watchChanged(srv.Watches()), Retention: cfg.Retention,
 		StateFile: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".state.json"})
 	names := make([]string, len(srcs))
@@ -192,7 +192,7 @@ func serve(ctx context.Context, cfg Config, srv *mcpserver.Server, st model.Stor
 		act, _ := st.(web.Activity) // nil when the store cannot count: the strip stays empty
 		ui := web.Handler(web.Options{
 			Store: st, Activity: act, Token: cfg.Token,
-			Public: cfg.Public, TrustProxy: cfg.TrustProxy, NoRobots: cfg.NoRobots,
+			Public: cfg.Public, TrustProxy: cfg.TrustProxy, NoRobots: cfg.NoRobots, Embedder: briefEmbedder(cfg),
 		})
 		log.Printf("sismo on http %s/mcp, its page on %s/", cfg.Addr, cfg.Addr)
 		return serveHTTP(ctx, cfg.Addr, handler(cfg.Token, srv.MCP(), ui))
@@ -378,4 +378,14 @@ func watchChanged(w *watch.Watcher) func(context.Context, []model.Event) {
 			log.Printf("watch error=%q", err.Error())
 		}
 	}
+}
+
+// briefEmbedder matches the briefings' interests by meaning; nil without an
+// embedding server (then by topic and title words), so serving a database
+// as it is starts no model.
+func briefEmbedder(cfg Config) model.Embedder {
+	if cfg.EmbedURL == "" {
+		return nil
+	}
+	return newEmbedder(cfg)
 }
