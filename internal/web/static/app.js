@@ -77,7 +77,8 @@ function drawMarks() {
   // a story pulses once when it starts rising; at first load, only the five strongest
   const fresh = state.rising === null
     ? new Set(placed.filter((e) => e.rising).slice(0, 5).map((e) => e.id))
-    : new Set([...rising].filter((id) => !state.rising.has(id)));
+    : state.rising === undefined ? new Set()
+      : new Set([...rising].filter((id) => !state.rising.has(id)));
   state.rising = rising;
 
   const nodes = [];
@@ -106,12 +107,19 @@ function drawMarks() {
   // name the five countries carrying the most weight
   const weight = new Map();
   for (const e of placed) weight.set(e.places[0], (weight.get(e.places[0]) || 0) + e.score);
-  const top = [...weight].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  $("labels").replaceChildren(...top.map(([c]) => {
+  const top = [...weight].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const taken = []; // label boxes already placed: a label that would touch one is left out
+  const labels = [];
+  for (const [c] of top) {
     const [x, y] = w.centres[c];
     const r = radius(Math.max(...placed.filter((e) => e.places[0] === c).map((e) => e.score)), max);
-    return el("text", { class: "label-place", x: x + r + 4, y: y + 3 }, name(c));
-  }));
+    const box = { x0: x + r + 3, x1: x + r + 6 + name(c).length * 6.4, y0: y - 6, y1: y + 6 };
+    if (taken.some((b) => box.x0 < b.x1 && b.x0 < box.x1 && box.y0 < b.y1 && b.y0 < box.y1)) continue;
+    taken.push(box);
+    labels.push(el("text", { class: "label-place", x: box.x0 + 1, y: y + 3 }, name(c)));
+    if (labels.length === 5) break;
+  }
+  $("labels").replaceChildren(...labels);
 
   const unplaced = state.events.length - placed.length;
   $("unplaced").textContent = unplaced ? `${unplaced} stories without a place are listed only` : "";
@@ -160,7 +168,12 @@ function drawTopics(topics) {
   const all = [["", "All"], ...topics.map((t) => [t, t[0].toUpperCase() + t.slice(1)])];
   nav.replaceChildren(...all.map(([t, label]) => el("button", {
     type: "button", "aria-pressed": String(t === state.topic),
-    on: { click: () => { state.topic = t; nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === event.currentTarget))); refresh(); } },
+    on: { click: (ev) => {
+      state.topic = t;
+      state.rising = undefined; // a new selection, not new rising stories: no pulse
+      nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === ev.currentTarget)));
+      refresh();
+    } },
   }, label === "Ai" ? "AI" : label)));
 }
 
@@ -285,9 +298,9 @@ async function refresh() {
     drawMarks();
     drawList();
     drawStrip(act);
-    $("f-events").textContent = fmt.format(ev.events.length) + (ev.events.length >= 300 ? "+" : "");
-    $("f-rising").textContent = fmt.format(ev.events.filter((e) => e.rising).length);
-    $("f-countries").textContent = fmt.format(new Set(ev.events.flatMap((e) => e.countries)).size);
+    $("f-events").textContent = fmt.format(act.events);
+    $("f-rising").textContent = fmt.format(act.rising);
+    $("f-countries").textContent = fmt.format(act.countries);
     $("updated").textContent = "updated " + state.now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
   } catch (err) {
     console.error(err);

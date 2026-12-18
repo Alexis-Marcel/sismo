@@ -30,9 +30,24 @@ func OpenActivity(path string) (*SQLActivity, error) {
 func (a *SQLActivity) Close() error { return a.db.Close() }
 
 // Activity counts the articles published in each step since then (the store
-// keeps times as unix milliseconds).
-func (a *SQLActivity) Activity(ctx context.Context, since time.Time, step time.Duration, steps int) ([]int, error) {
-	from, w := since.UnixMilli(), step.Milliseconds()
+// keeps times as unix milliseconds), and the events seen since then.
+func (a *SQLActivity) Activity(ctx context.Context, since time.Time, step time.Duration, steps int) (Pulse, error) {
+	var p Pulse
+	from := since.UnixMilli()
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(rising), 0) FROM events WHERE last_seen >= ?`, from).
+		Scan(&p.Events, &p.Rising); err != nil {
+		return p, err
+	}
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT country) FROM articles WHERE published >= ? AND country != ''`, from).
+		Scan(&p.Countries); err != nil {
+		return p, err
+	}
+	var err error
+	p.Counts, err = a.counts(ctx, from, step.Milliseconds(), steps)
+	return p, err
+}
+
+func (a *SQLActivity) counts(ctx context.Context, from, w int64, steps int) ([]int, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT (published - ?) / ?, COUNT(*) FROM articles
 		WHERE published >= ? AND published < ? GROUP BY 1`, from, w, from, from+w*int64(steps))
 	if err != nil {

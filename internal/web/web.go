@@ -44,10 +44,17 @@ const Window = 24 * time.Hour
 
 const cookieName = "sismo_token"
 
-// Activity counts the articles published in each step since then, the
-// oldest step first.
+// Pulse is the world's activity since a time.
+type Pulse struct {
+	Counts    []int // articles published in each step, the oldest first
+	Events    int   // events seen
+	Rising    int   // of which rising
+	Countries int   // distinct outlet countries of the articles
+}
+
+// Activity measures the pulse since then, in steps of step.
 type Activity interface {
-	Activity(ctx context.Context, since time.Time, step time.Duration, steps int) ([]int, error)
+	Activity(ctx context.Context, since time.Time, step time.Duration, steps int) (Pulse, error)
 }
 
 // Options are what the page reads from.
@@ -88,7 +95,7 @@ func (o Options) auth(next http.Handler) http.Handler {
 			secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 			http.SetCookie(w, &http.Cookie{
 				Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: secure,
-				SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600,
+				SameSite: http.SameSiteLaxMode, MaxAge: 365 * 24 * 3600,
 			})
 			q := r.URL.Query()
 			q.Del("token")
@@ -254,16 +261,20 @@ func (o Options) activity(w http.ResponseWriter, r *http.Request) {
 	// the strip ends with the step in progress
 	end := o.Now().UTC().Truncate(Step).Add(Step)
 	since := end.Add(-Window)
-	counts := make([]int, steps)
+	var p Pulse
 	if o.Activity != nil {
-		c, err := o.Activity.Activity(r.Context(), since, Step, steps)
-		if err != nil {
+		var err error
+		if p, err = o.Activity.Activity(r.Context(), since, Step, steps); err != nil {
 			fail(w, err)
 			return
 		}
-		copy(counts, c)
 	}
-	send(w, map[string]any{"since": since, "step_minutes": int(Step / time.Minute), "counts": counts})
+	counts := make([]int, steps)
+	copy(counts, p.Counts)
+	send(w, map[string]any{
+		"since": since, "step_minutes": int(Step / time.Minute), "counts": counts,
+		"events": p.Events, "rising": p.Rising, "countries": p.Countries,
+	})
 }
 
 func send(w http.ResponseWriter, v any) {

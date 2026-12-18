@@ -46,11 +46,11 @@ func (f *fakeStore) Event(_ context.Context, id int64) (model.Event, []model.Art
 
 type fakeActivity struct{ since time.Time }
 
-func (f *fakeActivity) Activity(_ context.Context, since time.Time, step time.Duration, steps int) ([]int, error) {
+func (f *fakeActivity) Activity(_ context.Context, since time.Time, step time.Duration, steps int) (Pulse, error) {
 	f.since = since
 	out := make([]int, steps)
 	out[steps-1] = 4
-	return out, nil
+	return Pulse{Counts: out, Events: 9, Rising: 2, Countries: 5}, nil
 }
 
 func serve(t *testing.T, o Options) (*httptest.Server, *fakeStore) {
@@ -134,13 +134,15 @@ func TestActivity(t *testing.T) {
 		Since  time.Time `json:"since"`
 		Step   int       `json:"step_minutes"`
 		Counts []int     `json:"counts"`
+		Events int       `json:"events"`
+		Rising int       `json:"rising"`
 	}
 	if c := getJSON(t, ts.URL+"/api/activity", &out); c != 200 {
 		t.Fatal(c)
 	}
 	// 96 steps ending with the one in progress (12:00-12:15)
 	want := time.Date(2026, 12, 17, 12, 15, 0, 0, time.UTC)
-	if len(out.Counts) != 96 || out.Step != 15 || !out.Since.Equal(want) || !act.since.Equal(want) || out.Counts[95] != 4 {
+	if len(out.Counts) != 96 || out.Step != 15 || !out.Since.Equal(want) || !act.since.Equal(want) || out.Counts[95] != 4 || out.Events != 9 || out.Rising != 2 {
 		t.Fatalf("%+v", out)
 	}
 }
@@ -170,7 +172,7 @@ func TestAuth(t *testing.T) {
 		t.Fatal(res.StatusCode, res.Header.Get("Location"), err)
 	}
 	c := res.Cookies()
-	if len(c) != 1 || c[0].Name != cookieName || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
+	if len(c) != 1 || c[0].Name != cookieName || !c[0].HttpOnly || c[0].SameSite != http.SameSiteLaxMode {
 		t.Fatalf("%+v", c)
 	}
 	req, _ := http.NewRequest("GET", ts.URL+"/api/events", nil)
@@ -209,10 +211,18 @@ func TestSQLActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer act.Close()
-	got, err := act.Activity(context.Background(), since, Step, 4)
+	ev := model.Event{Title: "e", LastSeen: now, Rising: true}
+	if err := st.SaveEvent(context.Background(), &ev); err != nil {
+		t.Fatal(err)
+	}
+	p, err := act.Activity(context.Background(), since, Step, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if p.Events != 1 || p.Rising != 1 {
+		t.Fatalf("%+v", p)
+	}
+	got := p.Counts
 	if len(got) != 4 || got[0] != 2 || got[1] != 1 || got[2] != 0 || got[3] != 1 {
 		t.Fatal(got)
 	}

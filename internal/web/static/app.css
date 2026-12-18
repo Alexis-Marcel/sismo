@@ -55,9 +55,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 460px; min-height: 0
 .land.on { fill: var(--land-on); }
 .land.focus { fill: #263341; stroke: #3a4a5a; }
 .grat { fill: none; stroke: #121820; stroke-width: .5; vector-effect: non-scaling-stroke; }
-.mark { fill: var(--mark); fill-opacity: .06; stroke: var(--mark); stroke-opacity: .55; stroke-width: .8; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill-opacity .3s, stroke-opacity .3s; }
+.mark { fill: var(--mark); fill-opacity: 0; stroke: var(--mark); stroke-opacity: .45; stroke-width: .8; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill-opacity .3s, stroke-opacity .3s; }
 .mark.rising { stroke: var(--warm); stroke-opacity: .75; }
-.mark:hover, .mark.hot { fill-opacity: .32; stroke-opacity: 1; }
+.mark:hover, .mark.hot { fill-opacity: .25; stroke-opacity: 1; }
 .dim .mark:not(.hot) { fill-opacity: .03; stroke-opacity: .15; }
 .core { fill: var(--mark); pointer-events: none; }
 .core.rising { fill: var(--warm); }
