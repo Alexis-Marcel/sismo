@@ -112,24 +112,9 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Storylines link the events over weeks, when the store keeps them.
-	var linker *story.Linker
-	if ss, ok := st.(story.Store); ok {
-		linker = story.NewLinker(story.Options{Store: ss})
-	}
+	linker := newLinker(st)
 	if cfg.Once {
-		eng.Once(ctx)
-		if linker != nil {
-			if _, err := linker.Link(ctx); err != nil {
-				log.Printf("story: %v", err)
-			}
-		}
-		evs, err := st.Events(ctx, model.EventQuery{Since: time.Now().Add(-24 * time.Hour), Limit: 20})
-		if err != nil {
-			return err
-		}
-		printTop(stdout, evs)
-		return nil
+		return once(ctx, eng, linker, st, stdout)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	ran := make(chan struct{})
@@ -143,6 +128,32 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}()
 	defer func() { cancel(); <-ran; <-linked }() // the engine and the linker stop before the store closes
 	return serve(ctx, cfg, srv, st)
+}
+
+// newLinker links the events into storylines over weeks, when the store
+// keeps them; nil otherwise.
+func newLinker(st model.Store) *story.Linker {
+	if ss, ok := st.(story.Store); ok {
+		return story.NewLinker(story.Options{Store: ss})
+	}
+	return nil
+}
+
+// once reads every source once, links the storylines and prints the top
+// stories of the last 24 hours.
+func once(ctx context.Context, eng *engine.Engine, linker *story.Linker, st model.Store, stdout io.Writer) error {
+	eng.Once(ctx)
+	if linker != nil {
+		if _, err := linker.Link(ctx); err != nil {
+			log.Printf("story: %v", err)
+		}
+	}
+	evs, err := st.Events(ctx, model.EventQuery{Since: time.Now().Add(-24 * time.Hour), Limit: 20})
+	if err != nil {
+		return err
+	}
+	printTop(stdout, evs)
+	return nil
 }
 
 // build makes the engine (sources, embedder, clusterer with its events

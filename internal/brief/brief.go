@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Alexis-Marcel/sismo/internal/embed"
 	"github.com/Alexis-Marcel/sismo/internal/model"
@@ -129,10 +130,10 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 	since := time.Now().Add(-p.Since)
 	b := Brief{Profile: p.Profile, Country: p.Country, Neighbors: []string{}}
 	seen := map[int64]bool{}
-	take := func(items []Item) []Item {
+	take := func(items []Item, n int) []Item {
 		out := []Item{}
 		for _, it := range items {
-			if len(out) == p.Per {
+			if len(out) == n {
 				break
 			}
 			if seen[it.ID] {
@@ -155,14 +156,14 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 			world = append(world, Item{Event: e, Why: fmt.Sprintf("%d outlets, %d countries", e.Sources, len(e.Countries))})
 		}
 	}
-	b.Sections = append(b.Sections, Section{Key: "world", Kind: "world", Title: "World", Events: take(world)})
+	b.Sections = append(b.Sections, Section{Key: "world", Kind: "world", Title: "World", Events: take(world, p.Per)})
 
 	if p.Country != "" {
 		items, err := local(ctx, st, []string{p.Country}, since, 4*p.Per+20, p.Per)
 		if err != nil {
 			return Brief{}, err
 		}
-		b.Sections = append(b.Sections, Section{Key: "country", Kind: "country", Code: p.Country, Title: p.Country, Events: take(items)})
+		b.Sections = append(b.Sections, Section{Key: "country", Kind: "country", Code: p.Country, Title: p.Country, Events: take(items, p.Per)})
 		if p.Neighbors {
 			b.Neighbors = append(b.Neighbors, Neighbors(p.Country)...)
 			if len(b.Neighbors) > 0 {
@@ -170,7 +171,7 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 				if err != nil {
 					return Brief{}, err
 				}
-				b.Sections = append(b.Sections, Section{Key: "neighbors", Kind: "neighbors", Title: "Neighbours", Events: take(items)})
+				b.Sections = append(b.Sections, Section{Key: "neighbors", Kind: "neighbors", Title: "Neighbours", Events: take(items, p.Per)})
 			}
 		}
 	}
@@ -188,7 +189,20 @@ func Build(ctx context.Context, st model.Store, emb model.Embedder, p Params) (B
 		if err != nil {
 			return Brief{}, err
 		}
-		b.Sections = append(b.Sections, Section{Key: "interest:" + aliases[0], Kind: "interest", Interest: in, Title: aliases[0], Events: take(items)})
+		b.Sections = append(b.Sections, Section{Key: "interest:" + aliases[0], Kind: "interest", Interest: in, Title: aliases[0], Events: take(items, p.Per)})
+	}
+
+	// Too few widely covered events (the hash embedder keeps a story's
+	// languages apart): the best scored events no other section took fill
+	// the world section.
+	if w := &b.Sections[0]; len(w.Events) < p.Per {
+		var rest []Item
+		for _, e := range top {
+			if !seen[e.ID] {
+				rest = append(rest, Item{Event: e, Why: fmt.Sprintf("top score, %d outlets", e.Sources)})
+			}
+		}
+		w.Events = append(w.Events, take(rest, p.Per-len(w.Events))...)
 	}
 	return b, nil
 }
@@ -349,8 +363,26 @@ func interest(ctx context.Context, st model.Store, emb model.Embedder, aliases [
 		}
 	}
 
-	if ms, ok := st.(matchStore); ok {
-		hits, err := ms.EventsMatching(ctx, aliases, since, 200)
+	// A short alias (AI, IA, F1) folded by full-text search finds noise (the
+	// Italian "ai", "Á"): it only matches as written, a whole word of an
+	// event's title.
+	var long []string
+	for _, a := range aliases {
+		if utf8.RuneCountInString(a) >= 3 {
+			long = append(long, a)
+		}
+	}
+	for _, e := range top {
+		for _, a := range aliases {
+			if utf8.RuneCountInString(a) < 3 && slices.Contains(news.Words(e.Title), a) {
+				add(Item{Event: e, Why: "matches: " + name})
+				break
+			}
+		}
+	}
+
+	if ms, ok := st.(matchStore); ok && len(long) > 0 {
+		hits, err := ms.EventsMatching(ctx, long, since, 200)
 		if err != nil {
 			return nil, err
 		}
@@ -373,9 +405,9 @@ func interest(ctx context.Context, st model.Store, emb model.Embedder, aliases [
 		for _, e := range evs {
 			add(Item{Event: e, Why: fmt.Sprintf("matches: %s (%d articles)", name, count[e.ID])})
 		}
-	} else {
+	} else if !ok {
 		for _, e := range top {
-			for _, a := range aliases {
+			for _, a := range long {
 				if hasWords(e.Title, news.Words(news.Fold(a))) {
 					add(Item{Event: e, Why: "matches: " + name})
 					break
