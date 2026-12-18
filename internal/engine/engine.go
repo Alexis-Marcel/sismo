@@ -72,8 +72,11 @@ type Engine struct {
 
 	startOnce sync.Once
 	quietTill time.Time       // nothing rises before then (cold start)
-	warm      map[string]bool // sources past their first fetch
-	saveMu    sync.Mutex      // one write of the state file at a time
+	warm      map[string]bool // sources past their first successful fetch
+	// muted are the events that rose while quiet: reported when they still
+	// rise after it. Guarded by ingest.
+	muted  map[int64]bool
+	saveMu sync.Mutex // one write of the state file at a time
 }
 
 // SourceStatus is what a source did lately.
@@ -122,7 +125,7 @@ func New(o Options) *Engine {
 	if o.ColdQuiet == 0 {
 		o.ColdQuiet = 2 * time.Hour
 	}
-	e := &Engine{o: o, status: map[string]*SourceStatus{}, warm: map[string]bool{}}
+	e := &Engine{o: o, status: map[string]*SourceStatus{}, warm: map[string]bool{}, muted: map[int64]bool{}}
 	for _, s := range o.Sources {
 		e.status[s.Name()] = &SourceStatus{Name: s.Name(), Interval: s.Interval(), Every: s.Interval().String()}
 	}
@@ -192,9 +195,6 @@ func (e *Engine) fetch(ctx context.Context, s model.Source) bool {
 	if err == nil {
 		fresh, changed, risen, err = e.ingestArticles(ctx, arts, quiet)
 	}
-	if quiet {
-		risen = nil
-	}
 	took := time.Since(start).Round(time.Millisecond)
 
 	e.mu.Lock()
@@ -209,6 +209,9 @@ func (e *Engine) fetch(ctx context.Context, s model.Source) bool {
 	st.New += len(fresh)
 	st.Changed += len(changed)
 	st.Risen += len(risen)
+	if err == nil {
+		e.warm[s.Name()] = true
+	}
 	if err != nil {
 		st.LastError = err.Error()
 		st.Failures++
@@ -259,10 +262,39 @@ func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article, quiet
 		return fresh, nil, nil, err
 	}
 	e.pending = nil
+	return fresh, changed, e.hush(ctx, quiet, changed, risen), nil
+}
+
+// hush decides which of the events the clusterer changed are reported as
+// risen. While quiet none is: those rising are muted, and during a cold
+// start's quiet hours their stored rising flag is cleared too. Once quiet is
+// over, a muted event still rising is reported, since the clusterer will not
+// report it again. Called with the ingest lock held.
+func (e *Engine) hush(ctx context.Context, quiet bool, changed, risen []model.Event) []model.Event {
 	if quiet {
-		e.calm(ctx, changed)
+		for _, ev := range changed {
+			if ev.Rising {
+				e.muted[ev.ID] = true
+			}
+		}
+		if time.Now().Before(e.quietTill) {
+			e.calm(ctx, changed)
+		}
+		return nil
 	}
-	return fresh, changed, risen, nil
+	if len(e.muted) == 0 {
+		return risen
+	}
+	for _, ev := range changed {
+		if !e.muted[ev.ID] {
+			continue
+		}
+		delete(e.muted, ev.ID)
+		if ev.Rising && !slices.ContainsFunc(risen, func(r model.Event) bool { return r.ID == ev.ID }) {
+			risen = append(risen, ev)
+		}
+	}
+	return risen
 }
 
 // Refresher is a Clusterer whose scores decay with time: Refresh rescores the
@@ -283,12 +315,13 @@ func (e *Engine) refreshLoop(ctx context.Context, r Refresher) {
 		case <-t.C:
 			e.ingest.Lock()
 			evs, err := r.Refresh(ctx)
-			if time.Now().Before(e.quietTill) {
-				e.calm(ctx, evs)
-			}
+			risen := e.hush(ctx, time.Now().Before(e.quietTill), evs, nil)
 			e.ingest.Unlock()
 			if err != nil {
 				e.o.Logf("refresh error=%q", err.Error())
+			}
+			if len(risen) > 0 && e.o.OnRisen != nil {
+				e.o.OnRisen(risen)
 			}
 		}
 	}
@@ -338,20 +371,20 @@ func (e *Engine) Status() Status {
 	return out
 }
 
-// start runs once, before the first fetch: it restores the sources' state
-// and, when the store holds no event yet, keeps the first hours quiet.
+// start runs once, before the first fetch. On an empty store it keeps the
+// first hours quiet and ignores the sources' saved state (it would make them
+// skip what the store lost); else it restores that state.
 func (e *Engine) start(ctx context.Context) {
 	e.startOnce.Do(func() {
-		e.restoreState()
-		if e.o.ColdQuiet < 0 {
-			return
-		}
 		evs, err := e.o.Store.Events(ctx, model.EventQuery{Since: time.Now().Add(-e.o.Retention), Limit: 1})
 		if err != nil {
 			e.o.Logf("cold start check error=%q", err.Error())
+		}
+		if err != nil || len(evs) > 0 {
+			e.restoreState()
 			return
 		}
-		if len(evs) == 0 {
+		if e.o.ColdQuiet > 0 {
 			e.quietTill = time.Now().Add(e.o.ColdQuiet)
 			e.o.Logf("empty store: nothing reported rising until %s", e.quietTill.Format(time.TimeOnly))
 		}
@@ -359,19 +392,17 @@ func (e *Engine) start(ctx context.Context) {
 }
 
 // quiet says whether a fetch of the source starting at now may not report
-// rising events: the source's first fetch after a start, whose articles are
-// a backlog seen for the first time, or a cold start's first hours. It marks
-// the source warm.
+// rising events: until the source's first successful fetch after a start,
+// whose articles are a backlog seen for the first time, and during a cold
+// start's first hours.
 func (e *Engine) quiet(name string, now time.Time) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	first := !e.warm[name]
-	e.warm[name] = true
-	return first || now.Before(e.quietTill)
+	return !e.warm[name] || now.Before(e.quietTill)
 }
 
-// calm clears the rising flag the clusterer stored on events during a quiet
-// fetch: a story we just started to watch is not rising, it is only new to
+// calm clears the rising flag the clusterer stored on events during a cold
+// start: a story we just started to watch is not rising, it is only new to
 // us. Called with the ingest lock held, right after the clusterer saved them.
 func (e *Engine) calm(ctx context.Context, evs []model.Event) {
 	n := 0
@@ -387,6 +418,6 @@ func (e *Engine) calm(ctx context.Context, evs []model.Event) {
 		n++
 	}
 	if n > 0 {
-		e.o.Logf("quiet: %d events not marked rising (first fetch or cold start)", n)
+		e.o.Logf("quiet: %d events not marked rising (cold start)", n)
 	}
 }

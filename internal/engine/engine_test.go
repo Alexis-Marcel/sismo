@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -234,8 +235,9 @@ func TestClustererRetry(t *testing.T) {
 }
 
 // A source's first fetch after a start is quiet: what it brings is a backlog
-// new to us, not a story growing now. Nothing is reported rising and the
-// rising flags the clusterer stored are cleared; the next fetch reports.
+// new to us, not a story growing now. Nothing is reported rising; the stored
+// flags stay (the store is not empty: they may be right). The next fetch
+// reports.
 func TestFirstFetchQuiet(t *testing.T) {
 	a := &fakeSource{name: "a", interval: time.Hour}
 	st := &fakeStore{seen: map[string]bool{}}
@@ -244,20 +246,57 @@ func TestFirstFetchQuiet(t *testing.T) {
 	e := New(Options{Sources: []model.Source{a}, Store: st, Clusterer: cl,
 		OnRisen: func(evs []model.Event) { risen.Add(int32(len(evs))) }, Logf: t.Logf})
 	e.Once(context.Background())
-	if risen.Load() != 0 || e.Status().Risen != 0 {
-		t.Fatalf("risen %d, status %+v", risen.Load(), e.Status())
-	}
-	if len(st.saved) != 1 || st.saved[0].Rising || st.saved[0].ID != 1 {
-		t.Fatalf("saved %+v", st.saved)
+	if risen.Load() != 0 || e.Status().Risen != 0 || len(st.saved) != 0 {
+		t.Fatalf("risen %d, saved %+v, status %+v", risen.Load(), st.saved, e.Status())
 	}
 	cl.added = 2
 	e.Once(context.Background())
-	if risen.Load() != 1 || e.Status().Risen != 1 || len(st.saved) != 1 {
-		t.Fatalf("second fetch: risen %d, saved %+v", risen.Load(), st.saved)
+	if risen.Load() != 1 || e.Status().Risen != 1 {
+		t.Fatalf("second fetch: risen %d", risen.Load())
 	}
 }
 
-// On an empty store, nothing rises during ColdQuiet, whatever the fetch.
+// stickyClusterer puts every article in event 7, rising from the start, and
+// reports it risen once, as the real clusterer does.
+type stickyClusterer struct{ told bool }
+
+func (c *stickyClusterer) Add(context.Context, []model.Article) (changed, risen []model.Event, err error) {
+	ev := model.Event{ID: 7, Rising: true}
+	if !c.told {
+		c.told = true
+		risen = []model.Event{ev}
+	}
+	return []model.Event{ev}, risen, nil
+}
+
+// An event muted while quiet is reported when it still rises after; a first
+// fetch that fails keeps the next one quiet.
+func TestMutedReportedLater(t *testing.T) {
+	a := &fakeSource{name: "a", interval: time.Hour}
+	a.failing.Store(true)
+	var got []int64
+	e := New(Options{Sources: []model.Source{a}, Store: &fakeStore{seen: map[string]bool{}},
+		Clusterer: &stickyClusterer{}, Logf: t.Logf,
+		OnRisen: func(evs []model.Event) {
+			for _, ev := range evs {
+				got = append(got, ev.ID)
+			}
+		}})
+	e.Once(context.Background()) // fails
+	a.failing.Store(false)
+	e.Once(context.Background()) // first success: quiet
+	if len(got) != 0 {
+		t.Fatalf("reported while quiet: %v", got)
+	}
+	e.Once(context.Background()) // still rising: reported once
+	e.Once(context.Background())
+	if !slices.Equal(got, []int64{7}) {
+		t.Fatalf("reported %v", got)
+	}
+}
+
+// On an empty store, nothing rises during ColdQuiet, whatever the fetch, and
+// the rising flags the clusterer stored are cleared.
 func TestColdStartQuiet(t *testing.T) {
 	for _, quiet := range []time.Duration{time.Hour, -1} {
 		a := &fakeSource{name: "a", interval: time.Hour}
@@ -271,6 +310,10 @@ func TestColdStartQuiet(t *testing.T) {
 		}
 		if quiet > 0 && risen.Load() != 0 || quiet < 0 && risen.Load() == 0 {
 			t.Fatalf("quiet %s: risen %d", quiet, risen.Load())
+		}
+		calmed := len(st.saved) > 0 && !slices.ContainsFunc(st.saved, func(e model.Event) bool { return e.Rising })
+		if calmed != (quiet > 0) {
+			t.Fatalf("quiet %s: saved %+v", quiet, st.saved)
 		}
 	}
 }
@@ -299,10 +342,10 @@ func (s *statefulSource) Restore(b []byte) error {
 // next start; the others are left alone.
 func TestState(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "sismo.state.json")
-	run := func() *statefulSource {
+	run := func(empty ...bool) *statefulSource {
 		s := &statefulSource{fakeSource: fakeSource{name: "s", interval: time.Hour}}
 		plain := &fakeSource{name: "plain", interval: time.Hour}
-		e := New(Options{Sources: []model.Source{s, plain}, Store: &fakeStore{seen: map[string]bool{}},
+		e := New(Options{Sources: []model.Source{s, plain}, Store: &fakeStore{seen: map[string]bool{}, empty: len(empty) > 0},
 			Clusterer: &fakeClusterer{}, StateFile: file, Logf: t.Logf})
 		e.Once(context.Background())
 		e.Once(context.Background())
@@ -317,6 +360,11 @@ func TestState(t *testing.T) {
 	data, _ := os.ReadFile(file)
 	if !strings.Contains(string(data), `"cursor": 4`) || strings.Contains(string(data), "plain") {
 		t.Fatalf("state file %s", data)
+	}
+	// An empty store (a deleted database) ignores the state: what it says was
+	// read is lost.
+	if s := run(true); s.cursor != 2 {
+		t.Fatalf("empty store cursor %d", s.cursor)
 	}
 	os.WriteFile(file, []byte("not json"), 0o644) // a broken file: start afresh
 	if s := run(); s.cursor != 2 {
