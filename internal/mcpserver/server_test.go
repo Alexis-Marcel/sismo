@@ -183,7 +183,7 @@ func TestTools(t *testing.T) {
 		t.Errorf("tools/list is %d bytes", len(raw))
 	}
 	slices.Sort(names)
-	if want := []string{"world_compare", "world_event", "world_events", "world_live", "world_search", "world_status"}; !slices.Equal(names, want) {
+	if want := []string{"world_compare", "world_event", "world_events", "world_live", "world_search", "world_status", "world_stories", "world_story"}; !slices.Equal(names, want) {
 		t.Fatalf("tools %v", names)
 	}
 	if ins := c.cs.InitializeResult().Instructions; !strings.Contains(ins, "world_events") {

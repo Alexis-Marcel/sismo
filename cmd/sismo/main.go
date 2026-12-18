@@ -23,6 +23,7 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/mcpserver"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/story"
 	"github.com/Alexis-Marcel/sismo/internal/news"
 	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -100,8 +101,18 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Storylines link the events over weeks, when the store keeps them.
+	var linker *story.Linker
+	if ss, ok := st.(story.Store); ok {
+		linker = story.NewLinker(story.Options{Store: ss})
+	}
 	if cfg.Once {
 		eng.Once(ctx)
+		if linker != nil {
+			if _, err := linker.Link(ctx); err != nil {
+				log.Printf("story: %v", err)
+			}
+		}
 		evs, err := st.Events(ctx, model.EventQuery{Since: time.Now().Add(-24 * time.Hour), Limit: 20})
 		if err != nil {
 			return err
@@ -112,7 +123,14 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	ran := make(chan struct{})
 	go func() { eng.Run(ctx); close(ran) }()
-	defer func() { cancel(); <-ran }() // the engine stops before the store closes
+	linked := make(chan struct{})
+	go func() {
+		if linker != nil {
+			linker.Run(ctx)
+		}
+		close(linked)
+	}()
+	defer func() { cancel(); <-ran; <-linked }() // the engine and the linker stop before the store closes
 	return serve(ctx, cfg, srv, st)
 }
 
