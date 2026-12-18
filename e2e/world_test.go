@@ -235,7 +235,9 @@ type sismo struct {
 	srv *mcpserver.Server
 }
 
-func start(t testing.TB, w *world, db string) *sismo {
+// start wires sismo on the database. The engine is warm: no cold-start quiet
+// hours, unless opts say otherwise.
+func start(t testing.TB, w *world, db string, opts ...func(*engine.Options)) *sismo {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(db)
@@ -248,8 +250,12 @@ func start(t testing.TB, w *world, db string) *sismo {
 	}
 	s := &sismo{st: st, cl: cl}
 	s.srv = mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return s.eng.Status() }, Version: "test"})
-	s.eng = engine.New(engine.Options{Sources: w.sources(), Store: st, Clusterer: cl, OnRisen: s.srv.Risen,
-		Logf: func(f string, a ...any) { t.Logf(f, a...) }})
+	o := engine.Options{Sources: w.sources(), Store: st, Clusterer: cl, OnRisen: s.srv.Risen, ColdQuiet: -1,
+		Logf: func(f string, a ...any) { t.Logf(f, a...) }}
+	for _, f := range opts {
+		f(&o)
+	}
+	s.eng = engine.New(o)
 	return s
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -266,6 +267,37 @@ func TestEndToEnd(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/events", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("/api/events without the token: %d", rec.Code)
+	}
+}
+
+// TestColdStartQuiet: on an empty store, the first hours report nothing
+// rising, since every story is new to sismo.
+func TestColdStartQuiet(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	s := start(t, w, filepath.Join(t.TempDir(), "sismo.db"), func(o *engine.Options) { o.ColdQuiet = 0 })
+	defer s.st.Close()
+	updated := make(chan string, 4)
+	cs := s.client(t, &mcp.ClientOptions{ResourceUpdatedHandler: func(_ context.Context, r *mcp.ResourceUpdatedNotificationRequest) {
+		updated <- r.Params.URI
+	}})
+	if err := cs.Subscribe(ctx, &mcp.SubscribeParams{URI: "world://rising"}); err != nil {
+		t.Fatal(err)
+	}
+	s.eng.Once(ctx)
+	w.setPhase(2)
+	s.eng.Once(ctx)
+	select {
+	case uri := <-updated:
+		t.Errorf("notified of %s during a cold start", uri)
+	case <-time.After(200 * time.Millisecond):
+	}
+	var rising struct {
+		Events []brief `json:"events"`
+	}
+	read(t, cs, "world://rising", &rising)
+	if len(rising.Events) != 0 {
+		t.Errorf("rising during a cold start: %+v", rising.Events)
 	}
 }
 
