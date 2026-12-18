@@ -25,6 +25,7 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/mcpserver"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -143,8 +144,14 @@ func serve(ctx context.Context, transport, addr string, srv *mcpserver.Server) e
 		if token == "" {
 			log.Printf("warning: no MCP_TOKEN, anyone who reaches %s can use sismo", addr)
 		}
-		log.Printf("sismo on http %s/mcp", addr)
-		return serveHTTP(ctx, addr, token, srv.MCP())
+		act, err := web.OpenActivity(cfg.DB)
+		if err != nil {
+			return err
+		}
+		defer act.Close()
+		ui := web.Handler(web.Options{Store: st, Activity: act, Token: token})
+		log.Printf("sismo on http %s/mcp, its page on %s/", addr, addr)
+		return serveHTTP(ctx, addr, token, srv.MCP(), ui)
 	default:
 		return fmt.Errorf("unknown transport %q: stdio or http", transport)
 	}
@@ -248,8 +255,8 @@ func secret(name string) (string, error) {
 	return os.Getenv(name), nil
 }
 
-func serveHTTP(ctx context.Context, addr, token string, server *mcp.Server) error {
-	srv := &http.Server{Addr: addr, Handler: handler(token, server), ReadHeaderTimeout: 10 * time.Second}
+func serveHTTP(ctx context.Context, addr, token string, server *mcp.Server, ui http.Handler) error {
+	srv := &http.Server{Addr: addr, Handler: handler(token, server, ui), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -264,14 +271,17 @@ func serveHTTP(ctx context.Context, addr, token string, server *mcp.Server) erro
 
 // handler serves MCP on /mcp, stateless as eriphe's servers are (clients of
 // the current protocol hear world://rising over subscriptions/listen), and
-// GET /healthz without the token.
-func handler(token string, server *mcp.Server) http.Handler {
+// GET /healthz without the token; the page (ui, may be nil) takes the rest.
+func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", auth(token, mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},
 	)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
+	if ui != nil {
+		mux.Handle("/", ui)
+	}
 	return mux
 }
 

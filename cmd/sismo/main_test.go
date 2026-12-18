@@ -134,7 +134,7 @@ func TestConfigFromEnv(t *testing.T) {
 // uses the tools.
 func TestHTTP(t *testing.T) {
 	srv := mcpserver.New(mcpserver.Options{Store: &fakeStore{}, Version: "test"})
-	ts := httptest.NewServer(handler("s3cret", srv.MCP()))
+	ts := httptest.NewServer(handler("s3cret", srv.MCP(), nil))
 	defer ts.Close()
 	res, err := http.Get(ts.URL + "/healthz")
 	if err != nil || res.StatusCode != 200 {
