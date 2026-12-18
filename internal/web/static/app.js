@@ -216,7 +216,7 @@ function show() {
 }
 
 function mount(...kids) {
-  $("detail").replaceChildren(...kids);
+  $("detail").replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined));
   const prev = state.trail[state.trail.length - 2];
   $("back").textContent = prev ? (prev[0] === "story" ? "← Storyline" : "← Story") : state.view === "lines" ? "← Storylines" : "← Top stories";
   $("list-view").hidden = true;
@@ -276,7 +276,7 @@ async function drawLive(id, box) {
   if (!best) {
     const off = chs.length && chs.every((c) => c.state === "off");
     head.append(el("span", { class: "muted" }, off ? "no channel live now" : "not available"));
-    box.replaceChildren(head, chs.length ? alternates(chs, "Try on YouTube") : null);
+    box.replaceChildren(head, chs.length ? alternates(chs, "Try on YouTube") : "");
     return;
   }
   head.append(el("span", { class: "muted" }, "checked just now"));
@@ -298,7 +298,7 @@ async function drawLive(id, box) {
 }
 
 function alternates(chs, label) {
-  if (!chs.length) return null;
+  if (!chs.length) return "";
   return el("div", { class: "live-alt" }, el("span", null, label),
     chs.map((c) => el("a", { href: c.watch_url, target: "_blank", rel: "noopener noreferrer", title: c.why || "" },
       c.name + (c.state === "live" ? " ●" : ""))));
