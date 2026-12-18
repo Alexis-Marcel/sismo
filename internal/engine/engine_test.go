@@ -117,6 +117,18 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 // Each source runs on its interval; new articles reach the clusterer, the
 // risen events the callback, and the status counts them all.
+// run starts e.Run and returns what stops it and waits for its end; the
+// test's cleanup stops it too, so no goroutine logs after the test returns.
+func run(t *testing.T, e *Engine) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	stop = sync.OnceFunc(func() { cancel(); <-done })
+	t.Cleanup(stop)
+	return stop
+}
+
 func TestRun(t *testing.T) {
 	a := &fakeSource{name: "a", interval: 20 * time.Millisecond}
 	b := &fakeSource{name: "b", interval: 30 * time.Millisecond}
@@ -129,13 +141,10 @@ func TestRun(t *testing.T) {
 		PruneEvery: 25 * time.Millisecond, Retention: time.Hour, Jitter: -1,
 		Logf: t.Logf,
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error)
-	go func() { done <- e.Run(ctx) }()
+	stop := run(t, e)
 	waitFor(t, "three fetches each", func() bool { return a.calls.Load() >= 3 && b.calls.Load() >= 3 })
 	waitFor(t, "a prune", func() bool { st.mu.Lock(); defer st.mu.Unlock(); return len(st.pruned) > 0 })
-	cancel()
-	<-done
+	stop()
 
 	s := e.Status()
 	if len(s.Sources) != 2 || s.Sources[0].Name != "a" || s.Sources[1].Name != "b" {
@@ -170,9 +179,7 @@ func TestFailingSource(t *testing.T) {
 		Sources: []model.Source{bad, good}, Store: &fakeStore{seen: map[string]bool{}}, Clusterer: &fakeClusterer{},
 		RetryMin: 5 * time.Millisecond, Jitter: -1, Logf: t.Logf,
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go e.Run(ctx)
+	run(t, e)
 	waitFor(t, "retries", func() bool { return bad.calls.Load() >= 3 })
 	s := e.Status()
 	if s.Sources[0].LastError != "feed down" || s.Sources[0].Failures < 2 || !s.Sources[0].LastOK.IsZero() {
@@ -390,5 +397,40 @@ func TestColdQuietSurvivesRestart(t *testing.T) {
 	run(false)
 	if risen.Load() != 0 {
 		t.Fatalf("risen %d after a restart within the quiet hours", risen.Load())
+	}
+}
+
+type batchKey struct{}
+
+// batchStore is a store that can batch: it marks the batch's context.
+type batchStore struct {
+	*fakeStore
+	batches int
+}
+
+func (s *batchStore) Batch(ctx context.Context, fn func(context.Context) error) error {
+	s.batches++
+	return fn(context.WithValue(ctx, batchKey{}, true))
+}
+
+// ctxClusterer records whether Add ran inside a batch.
+type ctxClusterer struct {
+	fakeClusterer
+	inBatch bool
+}
+
+func (c *ctxClusterer) Add(ctx context.Context, arts []model.Article) ([]model.Event, []model.Event, error) {
+	c.inBatch = ctx.Value(batchKey{}) != nil
+	return c.fakeClusterer.Add(ctx, arts)
+}
+
+// A store that batches gets the clusterer's writes in one batch.
+func TestClustererWritesBatched(t *testing.T) {
+	st := &batchStore{fakeStore: &fakeStore{seen: map[string]bool{}}}
+	cl := &ctxClusterer{}
+	e := New(Options{Sources: []model.Source{&fakeSource{name: "a", interval: time.Hour}}, Store: st, Clusterer: cl, Logf: t.Logf})
+	e.Once(context.Background())
+	if st.batches != 1 || !cl.inBatch {
+		t.Fatalf("batches %d, clusterer in batch %v", st.batches, cl.inBatch)
 	}
 }

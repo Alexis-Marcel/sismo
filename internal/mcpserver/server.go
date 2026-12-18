@@ -114,15 +114,34 @@ func eachEvent[T any](ctx context.Context, s *Server, q model.EventQuery, show f
 	if err != nil {
 		return nil, err
 	}
+	byEvent := s.articlesOf(ctx, evs)
 	out := make([]T, 0, len(evs))
 	for _, e := range evs {
-		_, arts, err := s.st.Event(ctx, e.ID)
-		if err != nil {
-			arts = nil
-		}
-		out = append(out, show(e, arts))
+		out = append(out, show(e, byEvent[e.ID]))
 	}
 	return out, nil
+}
+
+// articlesOf reads the articles of these events: in one query when the store
+// can, else one event at a time. An event whose articles cannot be read has
+// none.
+func (s *Server) articlesOf(ctx context.Context, evs []model.Event) map[int64][]model.Article {
+	ids := make([]int64, len(evs))
+	for i, e := range evs {
+		ids[i] = e.ID
+	}
+	if r, ok := s.st.(eventArticler); ok {
+		if m, err := r.EventArticles(ctx, ids); err == nil {
+			return m
+		}
+	}
+	m := make(map[int64][]model.Article, len(ids))
+	for _, id := range ids {
+		if _, arts, err := s.st.Event(ctx, id); err == nil {
+			m[id] = arts
+		}
+	}
+	return m
 }
 
 // detailOf is an event in full, its growth from its articles.
@@ -139,6 +158,9 @@ type (
 	}
 	eventsByIDer interface {
 		EventsByID(ctx context.Context, ids []int64) ([]model.Event, error)
+	}
+	eventArticler interface {
+		EventArticles(ctx context.Context, ids []int64) (map[int64][]model.Article, error)
 	}
 )
 

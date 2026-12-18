@@ -175,93 +175,93 @@ func (s *Store) AddArticles(ctx context.Context, arts []model.Article) ([]model.
 	if len(arts) == 0 {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `INSERT INTO articles
-		(url, title, summary, source, country, lang, origin, topics, places, published, fetched, event_id, norm_title)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
-	if err != nil {
-		return nil, err
-	}
-	defer st.Close()
 	var added []model.Article
-	for _, a := range arts {
-		if a.URL == "" {
-			continue
-		}
-		if a.Fetched.IsZero() {
-			a.Fetched = time.Now()
-		}
-		if a.Published.IsZero() {
-			a.Published = a.Fetched
-		}
-		var norm any // NULL never collides: articles without a title dedupe by URL only
-		if n := NormTitle(a.Title); n != "" {
-			norm = n
-		}
-		res, err := st.ExecContext(ctx, a.URL, a.Title, a.Summary, a.Source, a.Country, a.Lang, a.Origin,
-			jsonList(a.Topics), jsonList(a.Places), ms(a.Published), ms(a.Fetched), a.EventID, norm)
+	err := s.writeTx(ctx, func(tx conn) error {
+		added = nil
+		st, err := tx.PrepareContext(ctx, `INSERT INTO articles
+			(url, title, summary, source, country, lang, origin, topics, places, published, fetched, event_id, norm_title)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
 		if err != nil {
-			return nil, fmt.Errorf("store: add %s: %w", a.URL, err)
+			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			continue
+		defer st.Close()
+		for _, a := range arts {
+			if a.URL == "" {
+				continue
+			}
+			if a.Fetched.IsZero() {
+				a.Fetched = time.Now()
+			}
+			if a.Published.IsZero() {
+				a.Published = a.Fetched
+			}
+			var norm any // NULL never collides: articles without a title dedupe by URL only
+			if n := NormTitle(a.Title); n != "" {
+				norm = n
+			}
+			res, err := st.ExecContext(ctx, a.URL, a.Title, a.Summary, a.Source, a.Country, a.Lang, a.Origin,
+				jsonList(a.Topics), jsonList(a.Places), ms(a.Published), ms(a.Fetched), a.EventID, norm)
+			if err != nil {
+				return fmt.Errorf("store: add %s: %w", a.URL, err)
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				continue
+			}
+			if a.ID, err = res.LastInsertId(); err != nil {
+				return err
+			}
+			a.Published, a.Fetched = a.Published.UTC().Truncate(time.Millisecond), a.Fetched.UTC().Truncate(time.Millisecond)
+			added = append(added, a)
 		}
-		if a.ID, err = res.LastInsertId(); err != nil {
-			return nil, err
-		}
-		a.Published, a.Fetched = a.Published.UTC().Truncate(time.Millisecond), a.Fetched.UTC().Truncate(time.Millisecond)
-		added = append(added, a)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return added, tx.Commit()
+	return added, nil
 }
 
 // SaveEvent inserts the event when its ID is 0 (setting it), else updates it.
 func (s *Store) SaveEvent(ctx context.Context, e *model.Event) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	args := []any{e.Title, e.Topic, ms(e.FirstSeen), ms(e.LastSeen), e.Articles, e.Sources,
 		jsonList(e.Countries), jsonList(e.Langs), jsonList(e.Places), e.Score, e.Velocity, e.Rising,
 		encodeVec(e.Centroid)}
-	if e.ID == 0 {
-		res, err := s.db.ExecContext(ctx, `INSERT INTO events
-			(title, topic, first_seen, last_seen, articles, sources, countries, langs, places, score, velocity, rising, centroid)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...)
-		if err != nil {
-			return fmt.Errorf("store: insert event: %w", err)
+	return s.write(ctx, func(c conn) error {
+		if e.ID == 0 {
+			res, err := c.ExecContext(ctx, `INSERT INTO events
+				(title, topic, first_seen, last_seen, articles, sources, countries, langs, places, score, velocity, rising, centroid)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...)
+			if err != nil {
+				return fmt.Errorf("store: insert event: %w", err)
+			}
+			e.ID, err = res.LastInsertId()
+			return err
 		}
-		e.ID, err = res.LastInsertId()
-		return err
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE events SET
-		title=?, topic=?, first_seen=?, last_seen=?, articles=?, sources=?, countries=?, langs=?, places=?,
-		score=?, velocity=?, rising=?, centroid=? WHERE id=?`, append(args, e.ID)...)
-	if err != nil {
-		return fmt.Errorf("store: update event %d: %w", e.ID, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("store: event %d: %w", e.ID, ErrNotFound)
-	}
-	return nil
+		res, err := c.ExecContext(ctx, `UPDATE events SET
+			title=?, topic=?, first_seen=?, last_seen=?, articles=?, sources=?, countries=?, langs=?, places=?,
+			score=?, velocity=?, rising=?, centroid=? WHERE id=?`, append(args, e.ID)...)
+		if err != nil {
+			return fmt.Errorf("store: update event %d: %w", e.ID, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("store: event %d: %w", e.ID, ErrNotFound)
+		}
+		return nil
+	})
 }
 
 // Assign puts an article in an event.
 func (s *Store) Assign(ctx context.Context, articleID, eventID int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.ExecContext(ctx, `UPDATE articles SET event_id=? WHERE id=?`, eventID, articleID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("store: article %d: %w", articleID, ErrNotFound)
-	}
-	return nil
+	return s.write(ctx, func(c conn) error {
+		res, err := c.ExecContext(ctx, `UPDATE articles SET event_id=? WHERE id=?`, eventID, articleID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("store: article %d: %w", articleID, ErrNotFound)
+		}
+		return nil
+	})
 }
 
 const eventCols = `id, title, topic, first_seen, last_seen, articles, sources, countries, langs, places, score, velocity, rising`
@@ -305,7 +305,7 @@ func (s *Store) Events(ctx context.Context, q model.EventQuery) ([]model.Event, 
 // model.Store: a status tool asks for it when the store has it.
 func (s *Store) CountEvents(ctx context.Context, since time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE last_seen >= ?`, ms(since)).Scan(&n)
+	err := s.read(ctx).QueryRowContext(ctx, `SELECT count(*) FROM events WHERE last_seen >= ?`, ms(since)).Scan(&n)
 	return n, err
 }
 
@@ -333,6 +333,29 @@ func (s *Store) Event(ctx context.Context, id int64) (model.Event, []model.Artic
 	}
 	arts, err := s.queryArticles(ctx, `SELECT `+articleCols+` FROM articles WHERE event_id = ? ORDER BY published, id`, id)
 	return evs[0], arts, err
+}
+
+// EventArticles returns the articles of each of these events, the earliest
+// first as Event gives them, in one query, summaries left out: a listing shows
+// headlines, not summaries. It is not part of model.Store.
+func (s *Store) EventArticles(ctx context.Context, ids []int64) (map[int64][]model.Article, error) {
+	out := map[int64][]model.Article{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	arts, err := s.queryArticles(ctx, `SELECT `+strings.Replace(articleCols, "summary", "''", 1)+` FROM articles
+		WHERE event_id IN (SELECT value FROM json_each(?)) ORDER BY event_id, published, id`, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range arts {
+		out[a.EventID] = append(out[a.EventID], a)
+	}
+	return out, nil
 }
 
 // Search returns the articles whose title or summary contain every word, the
@@ -363,22 +386,15 @@ func ftsQuery(words string) string {
 // Prune drops the events last seen before then, and the articles fetched
 // before then that no remaining event holds.
 func (s *Store) Prune(ctx context.Context, before time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	t := ms(before)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE last_seen < ?`, t); err != nil {
+	return s.writeTx(ctx, func(tx conn) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE last_seen < ?`, t); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM articles WHERE fetched < ?
+			AND (event_id = 0 OR event_id NOT IN (SELECT id FROM events))`, t)
 		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM articles WHERE fetched < ?
-		AND (event_id = 0 OR event_id NOT IN (SELECT id FROM events))`, t); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // Pulse is the world's activity since a time.
@@ -438,7 +454,7 @@ func prefixed(p, cols string) string {
 }
 
 func (s *Store) queryArticles(ctx context.Context, query string, args ...any) ([]model.Article, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.read(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +476,7 @@ func (s *Store) queryArticles(ctx context.Context, query string, args ...any) ([
 }
 
 func (s *Store) queryEvents(ctx context.Context, centroid bool, query string, args ...any) ([]model.Event, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.read(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
