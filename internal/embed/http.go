@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -36,6 +39,26 @@ func WithRetries(n int, backoff time.Duration) Option {
 // answers more texts per second when it always has the next batch waiting.
 func WithParallel(n int) Option { return func(h *HTTP) { h.parallel = max(n, 1) } }
 
+// WithBreaker sets how long the embedder stops calling a server that is down:
+// first, doubled at each failure in a row, capped at most (30s and 10 minutes
+// by default).
+func WithBreaker(first, most time.Duration) Option {
+	return func(h *HTTP) { h.pauseMin, h.pauseMax = first, max(most, first) }
+}
+
+// WithLogf sets where the embedder says it went down or came back (log.Printf
+// by default).
+func WithLogf(f func(format string, args ...any)) Option { return func(h *HTTP) { h.logf = f } }
+
+// ErrUnavailable is the error of an embedder whose server cannot be reached
+// (asleep, down, or failing after its retries). While it is down, calls fail
+// at once with it until a growing pause has passed, so a caller never waits on
+// a host that sleeps: it keeps its texts for later.
+var ErrUnavailable = errors.New("embed: server unavailable")
+
+// DialTimeout is how long the embedder waits to connect to its server.
+const DialTimeout = 3 * time.Second
+
 // HTTP is an embedder behind an OpenAI-compatible /v1/embeddings endpoint.
 type HTTP struct {
 	url, model, apiKey, prefix string
@@ -43,18 +66,34 @@ type HTTP struct {
 	retries                    int
 	backoff                    time.Duration
 	parallel                   int
+	pauseMin, pauseMax         time.Duration
+	logf                       func(format string, args ...any)
+
+	mu      sync.Mutex
+	pause   time.Duration // the current pause, 0 while the server is up
+	retryAt time.Time     // no call before then while down
 }
 
 // NewHTTP returns an embedder that posts to baseURL+"/v1/embeddings". apiKey
 // may be empty (Ollama); client may be nil (a client with a 2-minute timeout).
+// A client without its own Transport gets one that gives up connecting after
+// DialTimeout, so a sleeping host fails fast whatever the client's timeout.
 func NewHTTP(baseURL, model, apiKey string, client *http.Client, opts ...Option) model.Embedder {
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Minute}
 	}
+	if client.Transport == nil {
+		c := *client
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.DialContext = (&net.Dialer{Timeout: DialTimeout, KeepAlive: 30 * time.Second}).DialContext
+		c.Transport = t
+		client = &c
+	}
 	base := strings.TrimRight(baseURL, "/")
 	base = strings.TrimSuffix(base, "/v1")
 	h := &HTTP{url: base + "/v1/embeddings", model: model, apiKey: apiKey,
-		client: client, retries: 3, backoff: 500 * time.Millisecond, parallel: 2}
+		client: client, retries: 3, backoff: 500 * time.Millisecond, parallel: 2,
+		pauseMin: 30 * time.Second, pauseMax: 10 * time.Minute, logf: log.Printf}
 	for _, o := range opts {
 		o(h)
 	}
@@ -66,7 +105,53 @@ func (h *HTTP) Name() string { return "http:" + h.model }
 
 // Embed implements model.Embedder. It sends the texts in batches of
 // BatchSize, up to the parallel setting at once, and stops at the first error.
+// While the server is down it fails at once with ErrUnavailable.
 func (h *HTTP) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	if len(texts) > 0 {
+		if err := h.closed(); err != nil {
+			return nil, err
+		}
+	}
+	out, err := h.embed(ctx, texts)
+	if len(texts) > 0 && ctx.Err() == nil {
+		h.record(err)
+	}
+	return out, err
+}
+
+// closed returns ErrUnavailable while the pause after a failure lasts.
+func (h *HTTP) closed() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pause > 0 {
+		if left := time.Until(h.retryAt); left > 0 {
+			return fmt.Errorf("%w: next try in %s", ErrUnavailable, left.Round(time.Second))
+		}
+	}
+	return nil
+}
+
+// record opens the breaker after an unavailable server, longer at each
+// failure in a row, and closes it after a success; it logs each change.
+func (h *HTTP) record(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case err == nil:
+		if h.pause > 0 {
+			h.logf("embedder %s back up", h.Name())
+		}
+		h.pause = 0
+	case errors.Is(err, ErrUnavailable):
+		if h.pause == 0 {
+			h.logf("embedder %s down, texts wait: %v", h.Name(), err)
+		}
+		h.pause = min(max(h.pause*2, h.pauseMin), h.pauseMax)
+		h.retryAt = time.Now().Add(h.pause)
+	}
+}
+
+func (h *HTTP) embed(ctx context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
 	n := (len(texts) + BatchSize - 1) / BatchSize
 	if n == 0 {
@@ -142,8 +227,11 @@ func (h *HTTP) batch(ctx context.Context, texts []string) ([][]float32, error) {
 		if err == nil {
 			return vs, nil
 		}
-		if retryAfter < 0 || attempt >= h.retries {
+		if retryAfter < 0 {
 			return nil, err
+		}
+		if attempt >= h.retries {
+			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 		d := max(wait, retryAfter)
 		wait *= 2
@@ -171,7 +259,8 @@ func (h *HTTP) post(ctx context.Context, body []byte, n int) (vs [][]float32, re
 		if ctx.Err() != nil {
 			return nil, -1, ctx.Err()
 		}
-		return nil, 0, fmt.Errorf("embed: %w", err) // network errors are retried
+		// The server cannot be reached: not retried, the breaker takes over.
+		return nil, -1, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
