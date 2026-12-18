@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
 )
@@ -247,7 +248,7 @@ func gkgArticle(cols []string, translated bool, now time.Time) (model.Article, b
 	}
 	title := between(cols[gkgExtras], "<PAGE_TITLE>", "</PAGE_TITLE>")
 	title = cleanTitle(stripOutlet(strings.TrimSpace(spaceRe.ReplaceAllString(html.UnescapeString(title), " ")), dom))
-	if title == "" || len(url) > maxURL {
+	if title == "" || len(url) > maxURL || junkTitle(title, dom) {
 		return model.Article{}, false
 	}
 	published, err := time.Parse("20060102150405", cols[gkgDate])
@@ -322,4 +323,36 @@ func between(s, open, close string) string {
 		return ""
 	}
 	return s[:j]
+}
+
+// junkTitle tells whether a GKG page title names no story: a page's section
+// or the site itself ("Χαμός - ΤΑ ΝΕΑ", "Respublika - Naujienų ir žinių
+// portalas", "Ελλάδα"). The model barely tells such texts apart, so they sit
+// close to each other and glued unrelated local news of a dozen countries
+// into one event with many outlets.
+func junkTitle(title, dom string) bool {
+	if len(strings.Fields(title)) == 1 && utf8.RuneCountInString(title) < 8 {
+		return true // a section, or a CJK title too short to say anything
+	}
+	label := outletLabel(dom)
+	if t := alnum(title); t == label || t == alnum(dom) {
+		return true // the site's name
+	}
+	for _, sep := range titleSeps {
+		i := strings.LastIndex(title, sep)
+		if i <= 0 {
+			continue
+		}
+		head, tail := strings.TrimSpace(title[:i]), strings.TrimSpace(title[i+len(sep):])
+		if len(strings.Fields(tail)) > 5 {
+			return false // a headline after the outlet's name
+		}
+		if alnum(head) == label {
+			return true // the site's name and its motto
+		}
+		// One short word, then the site's name in capitals: a rubric.
+		short := len(strings.Fields(head)) == 1 && utf8.RuneCountInString(head) <= 12
+		return short && tail != strings.ToLower(tail) && tail == strings.ToUpper(tail)
+	}
+	return false
 }

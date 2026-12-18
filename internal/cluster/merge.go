@@ -130,6 +130,9 @@ func (c *Clusterer) absorb(ctx context.Context, keep, drop *state) error {
 	}
 	keep.arrivals = append(keep.arrivals, drop.arrivals...)
 	keep.titles = append(keep.titles, drop.titles...)
+	if room := maxMembers - len(keep.members); room > 0 {
+		keep.members = append(keep.members, drop.members[:min(room, len(drop.members))]...)
+	}
 
 	delete(c.events, drop.ev.ID)
 	drop.ev.Articles, drop.ev.Sources, drop.ev.Score, drop.ev.Velocity, drop.ev.Rising = 0, 0, 0, 0, false

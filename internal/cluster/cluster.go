@@ -121,7 +121,18 @@ type state struct {
 	votes     map[string]int // the topic prototype nearest to each article
 	arrivals  []arrival      // within the window, for velocity and rising
 	titles    []candidate    // headline candidates
+	members   []member       // the first maxMembers articles' vectors, to vouch for newcomers
 }
+
+// member is an article's centred vector and language, kept to check that a
+// newcomer agrees with more than one article of the event.
+type member struct {
+	vec  []float32
+	lang string
+}
+
+// maxMembers bounds the member vectors kept per event.
+const maxMembers = 32
 
 type arrival struct {
 	at     time.Time
@@ -447,12 +458,41 @@ func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 			if s.seed != nil && dot(v, s.seed) < bar {
 				continue
 			}
+			if !c.vouched(s, v, lang) {
+				continue
+			}
 			if best == nil || sim > bestSim || s.ev.ID < best.ev.ID {
 				best, bestSim = s, sim
 			}
 		}
 	}
 	return best
+}
+
+// vouched tells whether a newcomer agrees with at least half of an event's
+// kept members (two at least), each by the same bar as the seed's. A
+// centroid and a seed can both be close to a text the model barely tells
+// apart while the members are unrelated to each other: such an event
+// gathered "Δύσκολα", a Ukrainian city's Christmas trees and Bosnian
+// politics. A story's members agree with each other, so its event keeps
+// growing; an incoherent one stops.
+func (c *Clusterer) vouched(s *state, v []float32, lang string) bool {
+	if len(s.members) < 2 {
+		return true
+	}
+	need, n := max(2, len(s.members)/2), 0
+	for _, m := range s.members {
+		bar := c.opts.Threshold - c.opts.SeedSlack
+		if lang != "" && lang == m.lang {
+			bar = c.opts.Threshold + c.opts.SameLangBar
+		}
+		if dot(v, m.vec) >= bar {
+			if n++; n == need {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // seedSlack is how much less similar to an event's seed than to its centroid
@@ -487,6 +527,9 @@ func (s *state) join(a model.Article, v []float32, now time.Time, window time.Du
 		s.ev.LastSeen = at
 	}
 	s.note(a, now, window)
+	if len(s.members) < maxMembers {
+		s.members = append(s.members, member{vec: v, lang: strings.ToLower(a.Lang)})
+	}
 	if t := strings.TrimSpace(a.Title); t != "" {
 		s.titles = append(s.titles, candidate{title: t, lang: strings.ToLower(a.Lang), vec: v})
 	}
