@@ -85,7 +85,7 @@ func (c *Clusterer) topic(s *state) string {
 		if !ok {
 			continue
 		}
-		if sim := embed.Cosine(p, s.ev.Centroid); sim > bestSim {
+		if sim := embed.Cosine(c.space.center(p, "en"), s.ev.Centroid); sim > bestSim {
 			best, bestSim = t, sim
 		}
 	}

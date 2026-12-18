@@ -81,9 +81,11 @@ type Clusterer struct {
 	emb  model.Embedder
 	opts Options
 
-	mu     sync.Mutex
-	events map[int64]*state
-	protos map[string][]float32 // topic prototypes, embedded once
+	mu      sync.Mutex
+	events  map[int64]*state
+	protos  map[string][]float32 // topic prototypes, embedded once
+	affixes affixes              // outlets' title frames, stripped before embedding
+	space   space                // the means removed from vectors before comparing them
 }
 
 // state is what the clusterer remembers of an active event.
@@ -93,6 +95,7 @@ type state struct {
 	seed      []float32 // the first member's vector (the centroid after a reload): keeps the event from drifting
 	seedLang  string    // the first member's language, "" after a reload
 	sources   map[string]bool
+	copies    map[string]string // normalised title -> the first outlet that ran it
 	countries map[string]bool
 	langs     map[string]bool
 	places    map[string]int
@@ -152,14 +155,24 @@ func (c *Clusterer) Load(ctx context.Context) error {
 
 func newState(ev model.Event) *state {
 	return &state{ev: ev, sum: make([]float64, len(ev.Centroid)),
-		sources: map[string]bool{}, countries: map[string]bool{}, langs: map[string]bool{},
+		sources: map[string]bool{}, copies: map[string]string{}, countries: map[string]bool{}, langs: map[string]bool{},
 		places: map[string]int{}, hints: map[string]int{}}
 }
 
-// note records an article's outlet, country, language, places, hints and arrival.
+// note records an article's outlet, country, language, places, hints and
+// arrival. A syndicated copy (a title another outlet of the event already
+// ran) counts as that outlet: wire copy republished by a chain is one voice.
 func (s *state) note(a model.Article, now time.Time, window time.Duration) {
-	if a.Source != "" {
-		s.sources[a.Source] = true
+	src := a.Source
+	if k := letters(a.Title); k != "" {
+		if first, ok := s.copies[k]; ok {
+			src = first
+		} else {
+			s.copies[k] = src
+		}
+	}
+	if src != "" {
+		s.sources[src] = true
 	}
 	if a.Country != "" {
 		s.countries[strings.ToUpper(a.Country)] = true
@@ -177,7 +190,7 @@ func (s *state) note(a model.Article, now time.Time, window time.Duration) {
 	}
 	at := articleTime(a, now)
 	if now.Sub(at) < window {
-		s.arrivals = append(s.arrivals, arrival{at: at, source: a.Source})
+		s.arrivals = append(s.arrivals, arrival{at: at, source: src})
 	}
 }
 
@@ -233,9 +246,15 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 		return nil, nil, err
 	}
 	texts := make([]string, len(arts))
+	c.mu.Lock()
+	for _, a := range arts {
+		c.affixes.observe(a.Source, a.Title)
+	}
 	for i, a := range arts {
+		a.Title = c.affixes.strip(a.Source, a.Title)
 		texts[i] = Text(a)
 	}
+	c.mu.Unlock()
 	vecs, err := c.emb.Embed(ctx, texts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cluster: embed: %w", err)
@@ -255,11 +274,24 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.expire(now)
+	generic := make([]bool, len(vecs))
+	for i, v := range vecs {
+		vecs[i] = embed.Normalize(v)
+		c.space.add(vecs[i], strings.ToLower(arts[i].Lang))
+	}
+	c.space.update()
+	for i, v := range vecs {
+		generic[i] = c.space.generic(v)
+		vecs[i] = c.space.center(v, strings.ToLower(arts[i].Lang))
+	}
 	touched := map[int64]*state{}
 	isNew := map[int64]bool{}
 	for _, i := range order {
 		a, v := arts[i], vecs[i]
-		s := c.nearest(v, strings.ToLower(a.Lang), now)
+		var s *state
+		if !generic[i] {
+			s = c.nearest(v, strings.ToLower(a.Lang), now)
+		}
 		if s == nil { // a new event, saved once it has its first article
 			s = newState(model.Event{})
 			s.join(a, v, now, c.opts.Window)
@@ -268,7 +300,9 @@ func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, ris
 				return nil, nil, fmt.Errorf("cluster: save event: %w", err)
 			}
 			isNew[s.ev.ID] = true
-			if now.Sub(s.ev.LastSeen) < c.opts.Window {
+			// A generic article stays alone: what is close to everything
+			// would gather anything.
+			if !generic[i] && now.Sub(s.ev.LastSeen) < c.opts.Window {
 				c.events[s.ev.ID] = s
 			}
 		} else {
