@@ -43,6 +43,16 @@ func (s *fakeStore) Events(context.Context, model.EventQuery) ([]model.Event, er
 	defer s.mu.Unlock()
 	return s.events, nil
 }
+func (s *fakeStore) SaveEvent(_ context.Context, e *model.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.events {
+		if s.events[i].ID == e.ID {
+			s.events[i] = *e
+		}
+	}
+	return nil
+}
 func (s *fakeStore) Event(_ context.Context, id int64) (model.Event, []model.Article, error) {
 	return model.Event{ID: id}, nil, nil
 }
@@ -86,6 +96,7 @@ func wireFakes(t *testing.T) *fakeStore {
 }
 
 // -once fetches the sources chosen, prints the top stories and closes the store.
+// A first fetch marks nothing rising: every story is only new to us.
 func TestOnce(t *testing.T) {
 	st := wireFakes(t)
 	cfg := Config{DB: filepath.Join(t.TempDir(), "data", "sismo.db"), Transport: "stdio", Once: true, Sources: []string{"hn"}, Retention: time.Hour}
@@ -93,7 +104,7 @@ func TestOnce(t *testing.T) {
 	if err := run(context.Background(), cfg, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "↑ Summit in Geneva") || !strings.Contains(out.String(), "SCORE") || strings.Count(out.String(), "\n") != 2 {
+	if !strings.Contains(out.String(), "  Summit in Geneva") || strings.Contains(out.String(), "↑") || !strings.Contains(out.String(), "SCORE") || strings.Count(out.String(), "\n") != 2 {
 		t.Fatalf("output:\n%s", out.String())
 	}
 	if !st.closed {
