@@ -263,7 +263,7 @@ func (o Options) activity(w http.ResponseWriter, r *http.Request) {
 
 func send(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	if w.Header().Get("Cache-Control") == "" { // public mode sets its own
+	if _, public := w.(*cacheOK); !public { // public mode sets its own
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	json.NewEncoder(w).Encode(v)

@@ -66,8 +66,7 @@ func (o Options) public(next http.Handler) http.Handler {
 			return
 		}
 		capParams(r, PublicMaxLimit, "limit", "per")
-		w.Header().Set("Cache-Control", maxAge(apiMaxAge))
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(&cacheOK{ResponseWriter: w, value: maxAge(apiMaxAge)}, r)
 	})
 }
 
@@ -204,4 +203,32 @@ func robots(deny bool) http.HandlerFunc {
 		w.Header().Set("Cache-Control", maxAge(staticMaxAge))
 		w.Write([]byte(body))
 	}
+}
+
+// cacheOK sets Cache-Control only on successful answers, so a CDN never keeps
+// an error (a 500 or a 404 for an event about to appear) for everyone.
+type cacheOK struct {
+	http.ResponseWriter
+	value string
+	done  bool
+}
+
+func (c *cacheOK) WriteHeader(code int) {
+	if !c.done {
+		c.done = true
+		h := c.Header()
+		if code < 400 {
+			h.Set("Cache-Control", c.value)
+		} else {
+			h.Set("Cache-Control", "no-store")
+		}
+	}
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *cacheOK) Write(b []byte) (int, error) {
+	if !c.done {
+		c.WriteHeader(http.StatusOK)
+	}
+	return c.ResponseWriter.Write(b)
 }

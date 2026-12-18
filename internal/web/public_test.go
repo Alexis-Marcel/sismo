@@ -243,3 +243,13 @@ func TestRobots(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+// An error is never cached for everyone.
+func TestPublicErrorNotCached(t *testing.T) {
+	rec := httptest.NewRecorder()
+	h := &cacheOK{ResponseWriter: rec, value: "public, max-age=30"}
+	http.Error(h, "no such event", http.StatusNotFound)
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control %q on a 404", got)
+	}
+}
