@@ -109,7 +109,7 @@ func TestChanged(t *testing.T) {
 		2: {"Ledger annonce une faille", "Hardware wallet maker hacked"},
 	}}
 	w, h := newWatcher(t, f, NewMemory())
-	if _, err := w.Add(ctx, Watch{Name: "Fundarr", Query: "MiCA, Ledger"}); err != nil {
+	if _, err := w.Add(ctx, Watch{Name: "Crypto", Query: "MiCA, Ledger"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Add(ctx, Watch{Name: "japan", Query: "earthquake", Place: "jp", Topic: "climate", MinSources: 2}); err != nil {
@@ -126,7 +126,7 @@ func TestChanged(t *testing.T) {
 	if err := w.Changed(ctx, evs); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.calls["fundarr"]; len(got) != 1 || !slices.Equal(got[0], []int64{1, 2}) {
+	if got := h.calls["crypto"]; len(got) != 1 || !slices.Equal(got[0], []int64{1, 2}) {
 		t.Fatalf("fundarr heard %v", got)
 	}
 	if got := h.calls["japan"]; len(got) != 1 || !slices.Equal(got[0], []int64{5}) {
@@ -139,20 +139,20 @@ func TestChanged(t *testing.T) {
 	if err := w.Changed(ctx, evs); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.calls["fundarr"]; len(got) != 2 || !slices.Equal(got[1], []int64{3}) {
+	if got := h.calls["crypto"]; len(got) != 2 || !slices.Equal(got[1], []int64{3}) {
 		t.Fatalf("fundarr heard %v", got)
 	}
 	if len(h.calls["japan"]) != 1 {
 		t.Fatalf("japan heard %v", h.calls["japan"])
 	}
-	if f.reads-reads > 3 { // events 2, 3 and 4 for japan/fundarr titles at most
+	if f.reads-reads > 3 { // events 2, 3 and 4 for japan/crypto titles at most
 		t.Fatalf("%d article reads", f.reads-reads)
 	}
-	ms, _ := w.Matches(ctx, "fundarr")
+	ms, _ := w.Matches(ctx, "crypto")
 	if len(ms) != 3 {
 		t.Fatalf("matches %v", ms)
 	}
-	x, _ := w.Get("fundarr")
+	x, _ := w.Get("crypto")
 	if !x.Notified.Equal(now) || x.MinSources != DefaultMinSources {
 		t.Fatalf("watch %+v", x)
 	}

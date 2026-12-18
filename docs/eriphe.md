@@ -1,5 +1,8 @@
 # sismo in Eriphe
 
+Eriphe is one MCP client among others: for any client, see [clients.md](clients.md). This page is
+for those who run Eriphe, a self-hosted assistant.
+
 Eriphe reaches sismo as one more tool of its catalog: an MCP server over HTTP behind a bearer
 token. Nothing in Eriphe knows sismo by name. Three pieces make it Eriphe's watch on the world:
 
@@ -18,7 +21,7 @@ Une fois sismo lancé et ajouté comme outil `monde` (section 1) :
 1. **Approuver les outils.** Dans Réglages → Outils, accepte les outils de `monde` dans
    « Outils à revoir », puis règle l'accès sur « Lecture libre, écriture
    sur accord ».
-2. **Créer les trois skills** à partir de [skills/](skills/) : « Le monde ce matin »,
+2. **Créer les trois skills** à partir de [eriphe/skills/](eriphe/skills/) : « Le monde ce matin »,
    « Ça touche mes projets » (un par projet) et « Idées de projets » (section 3).
 3. **Ajouter une veille par projet** : demande à Eriphe la veille `world_watch` du projet et le
    moniteur `monde-<projet>` sur `world://watch/<projet>` (une carte chacun, section 2).
@@ -181,7 +184,7 @@ made from the same file (below).
 
 Eriphe writes skills itself: tell it the request below, in a node of its own (« Le monde » say);
 a task launched with `make_skills` writes the skill, and its card shows the trigger, the tools and
-the instructions before your yes. Paste the skill's file (in [skills/](skills/)) after the
+the instructions before your yes. Paste the skill's file (in [eriphe/skills/](eriphe/skills/)) after the
 request: the task follows it. Or upload the folder as is in Réglages → Skills.
 
 They keep to Eriphe's ways: each run writes a page (show, don't chat), one subject one node, no
@@ -197,9 +200,9 @@ attention on the 1-5 scale where a world event is 2 at most, 3 only when it is t
 > compte, et comment les pays le racontent quand `world_compare` montre qu'ils divergent ; les
 > liens vers les articles ; un lien « voir le direct » pour le premier fait quand une chaîne le
 > montre en direct. Il ne me prévient que si un fait est vraiment majeur. Suis ce texte :
-> *(colle ici le contenu de skills/le-monde-ce-matin/SKILL.md)*
+> *(colle ici le contenu de eriphe/skills/le-monde-ce-matin/SKILL.md)*
 
-[skills/le-monde-ce-matin/SKILL.md](skills/le-monde-ce-matin/SKILL.md): `when: time daily
+[eriphe/skills/le-monde-ce-matin/SKILL.md](eriphe/skills/le-monde-ce-matin/SKILL.md): `when: time daily
 07:00`, `tools: monde`. It follows the long-running stories with `world_stories` (« 12ᵉ jour
 de la grève », and those that fade). Made by Eriphe, it maintains one node (`node`, the page you follow; its
 versions keep each morning); uploaded as is, each morning is a node of its own.
@@ -209,9 +212,9 @@ versions keep each morning); uploaded as is, each morning is a node of its own.
 > Crée un skill `ca-touche-impots-crypto` : quand la veille du projet [[Impôts crypto]] voit une
 > nouvelle histoire (moniteur `monde-impots-crypto`, regroupées par heure), il vérifie que le lien
 > est réel, l'ajoute à la page du projet et me prévient. Suis ce texte, `<projet>` étant ce
-> projet : *(colle ici le contenu de skills/ca-touche-mes-projets/SKILL.md)*
+> projet : *(colle ici le contenu de eriphe/skills/ca-touche-mes-projets/SKILL.md)*
 
-[skills/ca-touche-mes-projets/SKILL.md](skills/ca-touche-mes-projets/SKILL.md): `when:
+[eriphe/skills/ca-touche-mes-projets/SKILL.md](eriphe/skills/ca-touche-mes-projets/SKILL.md): `when:
 monitor.new key=monde-<projet>`, `every: 1h`, `tools: monde`. Real time: a story reaches the
 project's page within the hour it starts to match, not the next morning.
 
@@ -221,9 +224,9 @@ project's page within the hour it starts to match, not the next morning.
 > 3 idées de projets nées de ce qui monte en tech et IA croisé avec ce que je construis,
 > et en fin de page ses réponses probables « On lance … » ou « Aucune cette semaine ». Suis ce
 > texte :
-> *(colle ici le contenu de skills/idees-de-projets/SKILL.md)*
+> *(colle ici le contenu de eriphe/skills/idees-de-projets/SKILL.md)*
 
-[skills/idees-de-projets/SKILL.md](skills/idees-de-projets/SKILL.md): `when: time dimanche
+[eriphe/skills/idees-de-projets/SKILL.md](eriphe/skills/idees-de-projets/SKILL.md): `when: time dimanche
 18:00`, `tools: monde`. There is no « idea » card in Eriphe: the page ends with a line of `ask:`
 links, one per idea, which send your answer to Eriphe in the node; Eriphe then opens the
 project (one request, one node) or notes the refusal.

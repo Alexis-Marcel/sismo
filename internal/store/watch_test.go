@@ -33,7 +33,7 @@ func TestWatchesPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Add(ctx, watch.Watch{Name: "fundarr", Query: "MiCA, Ledger", Topic: "economy"}); err != nil {
+	if _, err := w.Add(ctx, watch.Watch{Name: "crypto", Query: "MiCA, Ledger", Topic: "economy"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.Add(ctx, watch.Watch{Name: "gone", Query: "x"}); err != nil {
@@ -73,7 +73,7 @@ func TestWatchesPersist(t *testing.T) {
 		len(list[0].New) != 1 || list[0].New[0] != ev2.ID {
 		t.Fatalf("watches %+v", list)
 	}
-	ms, err := w2.Matches(ctx, "fundarr")
+	ms, err := w2.Matches(ctx, "crypto")
 	if err != nil || len(ms) != 2 || ms[0].EventID != ev2.ID || !ms[0].At.Equal(at) {
 		t.Fatalf("matches %+v %v", ms, err)
 	}
