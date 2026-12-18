@@ -32,6 +32,10 @@ func TestQuery(t *testing.T) {
 		{"AI act", "EU passes the AI Act", true},
 		{"AI act", "Vado ai mercati: act now", false},
 		{" , ,", "anything", false},
+		{"crypto OR MiCA OR DAC8", "France applies DAC8", true},
+		{"crypto OR MiCA OR DAC8", "Crypto rises", true},
+		{"bitcoin or ether", "Bitcoin falls", false}, // a lowercase or is a word
+		{"OR", "OR", false},
 	} {
 		q, _ := ParseQuery(c.q)
 		if got := q.Match(c.text); got != c.want {

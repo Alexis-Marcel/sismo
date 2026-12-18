@@ -23,7 +23,7 @@ type watchStorer interface {
 type watchIn struct {
 	Action     string `json:"action" jsonschema:"add, remove or list"`
 	Name       string `json:"name,omitempty" jsonschema:"the watch's name: lowercase letters, digits, - or _ (add, remove)"`
-	Query      string `json:"query,omitempty" jsonschema:"words that must all appear as whole words in a headline; commas separate alternatives: 'MiCA, crypto regulation' is MiCA OR (crypto AND regulation); capitals match only capitals"`
+	Query      string `json:"query,omitempty" jsonschema:"words that must all appear as whole words in a headline; commas (or OR) separate alternatives: 'MiCA, crypto regulation' is MiCA OR (crypto AND regulation); capitals match only capitals"`
 	Topic      string `json:"topic,omitempty" jsonschema:"only stories of this topic"`
 	Place      string `json:"place,omitempty" jsonschema:"only stories about this country (ISO alpha-2)"`
 	MinSources int    `json:"min_sources,omitempty" jsonschema:"distinct outlets a story needs to match; default 3"`

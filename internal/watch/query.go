@@ -8,7 +8,7 @@ import (
 // Query is a watch's query: groups of words separated by commas, a group
 // matching a text that holds all its words as whole words, the query matching
 // when one group does. "crypto, MiCA, Ledger hack" is crypto OR MiCA OR
-// (Ledger AND hack). A word in capitals (an acronym such as AI or EU) only
+// (Ledger AND hack); a standalone OR in capitals separates groups too. A word in capitals (an acronym such as AI or EU) only
 // matches in capitals; the others match whatever their case and accents.
 type Query struct {
 	groups []group
@@ -21,18 +21,29 @@ type group struct {
 
 // ParseQuery reads a query; ok is false when it has no word.
 func ParseQuery(s string) (q Query, ok bool) {
+	var g group
+	var raw []string
+	end := func() {
+		if len(raw) > 0 {
+			g.text = strings.Join(raw, " ")
+			q.groups = append(q.groups, g)
+		}
+		g, raw = group{}, nil
+	}
 	for part := range strings.SplitSeq(s, ",") {
-		g := group{text: strings.Join(words(part), " ")}
 		for _, w := range words(part) {
-			if isAcronym(w) {
+			switch {
+			case w == "OR":
+				end()
+			case isAcronym(w):
+				raw = append(raw, w)
 				g.exact = append(g.exact, w)
-			} else {
+			default:
+				raw = append(raw, w)
 				g.loose = append(g.loose, fold(w))
 			}
 		}
-		if len(g.exact)+len(g.loose) > 0 {
-			q.groups = append(q.groups, g)
-		}
+		end()
 	}
 	return q, len(q.groups) > 0
 }
