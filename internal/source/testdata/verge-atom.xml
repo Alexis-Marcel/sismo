@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?><feed
+	xmlns="http://www.w3.org/2005/Atom"
+	xmlns:thr="http://purl.org/syndication/thread/1.0"
+	xml:lang="en-US"
+	>
+	<title type="text">The Verge</title>
+	<subtitle type="text">The Verge is about technology and how it makes us feel. Founded in 2011, we offer our audience everything from breaking news to reviews to award-winning features and investigations, on our site, in video, and in podcasts.</subtitle>
+
+	<updated>2026-12-18T02:01:55+00:00</updated>
+
+	<link rel="alternate" type="text/html" href="https://www.theverge.com" />
+	<id>https://www.theverge.com/rss/index.xml</id>
+	<link rel="self" type="application/atom+xml" href="https://www.theverge.com/rss/index.xml" />
+
+	<icon>https://platform.theverge.com/wp-content/uploads/sites/2/2025/01/verge-rss-large_80b47e.png?w=150&amp;h=150&amp;crop=1</icon>
+		<entry>
+			
+			
+			
+			<title type="html"><![CDATA[Meta’s massive AI data center is putting Congress’ new permitting law to the test]]></title>
+			<link rel="alternate" type="text/html" href="https://www.theverge.com/ai-artificial-intelligence/1058774/meta-ai-data-center-baaja-permitting-law" />
+			<id>https://www.theverge.com/?p=1058774</id>
+			<updated>2026-12-17T21:01:55-05:00</updated>
+			<published>2026-12-17T21:01:55-05:00</published>
+			<category scheme="https://www.theverge.com" term="AI" /><category scheme="https://www.theverge.com" term="Energy" /><category scheme="https://www.theverge.com" term="Environment" /><category scheme="https://www.theverge.com" term="Meta" /><category scheme="https://www.theverge.com" term="Science" /><category scheme="https://www.theverge.com" term="Tech" />
+							<summary type="html"><![CDATA[To power Meta's planned data center in rural Louisiana, local utility Entergy wants to build seven new gas-fired power plants. It's an egregious example of how energy-hungry AI could saddle nearby residents with higher electricity bills when utilities try to recoup the costs of building new infrastructure. The Louisiana Public Service Commission (LPSC) approved Entergy's [&#8230;]]]></summary>
+			
+							<content type="html">
+											<![CDATA[
+
+						
+<figure>
+
+<img alt="Photo collage of a server room with data visualizations." data-caption="" data-portal-copyright="Image: Cath Virginia / The Verge, Getty Images" data-has-syndication-rights="1" src="https://platform.theverge.com/wp-content/uploads/sites/2/2026/04/STKS528_DATA_CENTERS_C.jpg?quality=90&#038;strip=all&#038;crop=0,0,100,100" />
+	<figcaption>
+		</figcaption>
+</figure>
+<p class="wp-block-paragraph">To power Meta's planned data center in rural Louisiana, local utility Entergy wants to build seven new gas-fired power plants. It's an egregious example of how energy-hungry AI could saddle nearby residents with higher electricity bills when utilities try to recoup the costs of building new infrastructure.</p>
+<p class="wp-block-paragraph">The Louisiana Public Service Commission (LPSC) approved Entergy's proposal on Wednesday after heated debate over whether the companies are in compliance with rules <a href="https://www.theverge.com/policy/1048405/bipartisan-infrastructure-bill-baaja-passes-energy-data-centers">Congress just passed</a> to prevent data centers from raising residents' utility bills.</p>
+<p class="wp-block-paragraph">Donald Trump signed a sweeping permitting bill into law earlier this month, called the <a href="https://www.congress.gov/bill/119th-congress/house-bill/2347">Bipa …</a></p>
+<p><a href="https://www.theverge.com/ai-artificial-intelligence/1058774/meta-ai-data-center-baaja-permitting-law">Read the full story at The Verge.</a></p>
+						]]>
+									</content>
+			
+					</entry>
+			<entry>
+			
+			
+			
+			<title type="html"><![CDATA[NYC passes Delivery Protection Act that would limit Amazon’s third-party deliveries]]></title>
+			<link rel="alternate" type="text/html" href="https://www.theverge.com/policy/1058863/new-york-city-delivery-protection-act-passed-amazon" />
+			<id>https://www.theverge.com/?p=1058863</id>
+			<updated>2026-12-17T18:52:44-05:00</updated>
+			<published>2026-12-17T18:52:44-05:00</published>
+			<category scheme="https://www.theverge.com" term="Amazon" /><category scheme="https://www.theverge.com" term="News" /><category scheme="https://www.theverge.com" term="Policy" /><category scheme="https://www.theverge.com" term="Politics" /><category scheme="https://www.theverge.com" term="Tech" />
+							<summary type="html"><![CDATA[The New York City Council approved the Delivery Protection Act on Thursday, which the New York Times says makes it the first city in the US to regulate "last mile deliveries" by Amazon and other companies. Amazon has been opposing the bill for weeks, with shipping labels, website banners, and push notifications claiming it will [&#8230;]]]></summary>
+			
+							<content type="html">
+											<![CDATA[
+
+						
+<figure>
+
+<img alt="" data-caption="" data-portal-copyright="Image: Lindsey Nicholson/UCG/Universal Images Group via Getty Images)" data-has-syndication-rights="1" src="https://platform.theverge.com/wp-content/uploads/sites/2/2026/12/gettyimages-1726228474.jpg?quality=90&#038;strip=all&#038;crop=0,0,100,100" />
+	<figcaption>
+		</figcaption>
+</figure>
+<p class="wp-block-paragraph">The New York City Council <a href="https://bsky.app/profile/council.nyc.gov/post/3n4vgjaxzbk2v">approved</a> the Delivery Protection Act on Thursday, which the <a href="https://www.nytimes.com/2026/12/17/nyregion/amazon-delivery-mamdani-nyc-regulations.html">New York Times</a> says makes it the first city in the US to regulate "last mile deliveries" by Amazon and other companies. Amazon has been opposing the bill for weeks, with <a href="https://www.theverge.com/tech/1039564/amazon-nyc-council-packages-shipping-label">shipping labels</a>, <a href="https://www.theverge.com/tech/1037813/amazon-is-pushing-alerts-to-shoppers-opposing-nycs-delivery-protection-act">website banners, and push notifications</a> claiming it will add up to $5 per order for New Yorkers. The bill is <a href="https://www.nyc.gov/mayors-office/news/2026/08/mayor-mamdani-backs--delivery-protection-act--to-rein-in-amazon-">backed by Mayor Zohran Mamdani</a>, who's expected to sign it into law, as well as labor groups like the Teamsters.</p>
+<p class="wp-block-paragraph">It will put <a href="https://legistar.council.nyc.gov/LegislationDetail.aspx?ID=7879110&amp;GUID=BDDD32F1-1178-492D-80F2-205845356FD2">new restrictions</a> on delivery practices at Amazon and other companies, with new limits on how they can influence the operation of third-party c …</p>
+<p><a href="https://www.theverge.com/policy/1058863/new-york-city-delivery-protection-act-passed-amazon">Read the full story at The Verge.</a></p>
+						]]>
+									</content>
+			
+					</entry>
+			<entry>
+			
+			
+			
+			<title type="html"><![CDATA[Dreame drops out of CES 2027 amid signs of financial trouble]]></title>
+			<link rel="alternate" type="text/html" href="https://www.theverge.com/tech/1058720/dreame-cancels-ces-2027-booth-reported-financial-trouble" />
+			<id>https://www.theverge.com/?p=1058720</id>
+			<updated>2026-12-17T18:25:50-05:00</updated>
+			<published>2026-12-17T18:05:35-05:00</published>
+			<category scheme="https://www.theverge.com" term="CES" /><category scheme="https://www.theverge.com" term="News" /><category scheme="https://www.theverge.com" term="Smart Home" /><category scheme="https://www.theverge.com" term="Tech" />
+							<summary type="html"><![CDATA[At CES this year, a Dreame PR representative told me the company had just signed the agreement for CES 2027 and would have the biggest booth in CES history. Fast forward 11 months, and the robot vacuum company, which has much grander aspirations, confirmed it has pulled out of the show, despite publicizing its attendance [&#8230;]]]></summary>
+			
+							<content type="html">
+											<![CDATA[
+
+						
+<figure>
+
+<img alt="" data-caption="Dreame’s booth at the IFA tech trade show in Berlin, Germany. The company will not appear at the CES tech show in Las Vegas this year. | Photo by Jennifer Pattison Tuohy / The Verge" data-portal-copyright="Photo by Jennifer Pattison Tuohy / The Verge" data-has-syndication-rights="1" src="https://platform.theverge.com/wp-content/uploads/sites/2/2026/12/IMG_6183.jpg?quality=90&#038;strip=all&#038;crop=0,0,100,100" />
+	<figcaption>
+	Dreame’s booth at the IFA tech trade show in Berlin, Germany. The company will not appear at the CES tech show in Las Vegas this year. | Photo by Jennifer Pattison Tuohy / The Verge	</figcaption>
+</figure>
+<p class="wp-block-paragraph">At CES this year, a Dreame PR representative told me the company had just signed the agreement for CES 2027 and would have the biggest booth in CES history. Fast forward 11 months, and the robot vacuum company, which has <a href="https://www.theverge.com/report/914244/dreame-china-vacuums-hypercars-elon-musk">much grander aspirations</a>, confirmed it has pulled out of the show, despite <a href="https://mbiz.heraldcorp.com/article/10963297">publicizing its attendance</a> as recently as last week.</p>
+<p class="wp-block-paragraph">The Chinese company's absence has apparently triggered a scramble to reorganize the show floor at the Las Vegas Convention Center's Central Hall, where Dreame had planned to occupy a massive booth.</p>
+<figure class="wp-block-pullquote"><blockquote><p> "Based on our annual product and marketing plans, we have adjusted our participation plans for CES  …</p></blockquote></figure>
+<p><a href="https://www.theverge.com/tech/1058720/dreame-cancels-ces-2027-booth-reported-financial-trouble">Read the full story at The Verge.</a></p>
+						]]>
+									</content>
+			
+					</entry>
+	</feed>
