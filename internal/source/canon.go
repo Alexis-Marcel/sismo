@@ -28,14 +28,22 @@ func Canonical(raw string) string {
 	}
 	u.Fragment, u.RawFragment = "", ""
 	if u.RawQuery != "" {
-		q := u.Query()
-		for k := range q {
-			lk := strings.ToLower(k)
-			if strings.HasPrefix(lk, "utm_") || trackingParams[lk] {
-				q.Del(k)
+		// Keep the other parameters as they are: their order and bytes may matter.
+		var kept []string
+		for _, pair := range strings.Split(u.RawQuery, "&") {
+			k, _, _ := strings.Cut(pair, "=")
+			if k, err := url.QueryUnescape(k); err == nil {
+				lk := strings.ToLower(k)
+				if strings.HasPrefix(lk, "utm_") || trackingParams[lk] {
+					continue
+				}
+			}
+			if pair != "" {
+				kept = append(kept, pair)
 			}
 		}
-		u.RawQuery = q.Encode()
+		u.RawQuery = strings.Join(kept, "&")
+		u.ForceQuery = false
 	}
 	if u.Path == "" {
 		u.Path = "/"

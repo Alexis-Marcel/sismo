@@ -12,7 +12,8 @@ func TestCanonical(t *testing.T) {
 		"http://www.Example.org":                          "http://www.example.org/",
 		"https://news.ycombinator.com/item?id=41539125":   "https://news.ycombinator.com/item?id=41539125",
 		"https://example.org/news_view.htm?Seq_Code=2062": "https://example.org/news_view.htm?Seq_Code=2062",
-		"  https://example.org/p?b=2&a=1&UTM_Medium=m ":   "https://example.org/p?a=1&b=2",
+		"  https://example.org/p?b=2&a=1&UTM_Medium=m ":   "https://example.org/p?b=2&a=1",
+		"https://example.org/p?flag&x=%zz;y=1&fbclid=3":   "https://example.org/p?flag&x=%zz;y=1",
 		"not a url": "not a url",
 	}
 	for in, want := range cases {
@@ -70,6 +71,10 @@ func TestStripOutlet(t *testing.T) {
 		{"Over half of workers rally | The Korea Times", "koreatimes.co.kr", "Over half of workers rally"},
 		{"Ukraine - Russia talks resume", "example.org", "Ukraine - Russia talks resume"},
 		{"Budget vote - Le Monde.fr", "lemonde.fr", "Budget vote"},
+		{"Storm hits coast - BBC News", "bbc.co.uk", "Storm hits coast"},
+		{"Coupe du monde : Argentine - France", "france24.com", "Coupe du monde : Argentine - France"},
+		{"Climat - le monde retient son souffle", "lemonde.fr", "Climat - le monde retient son souffle"},
+		{"Gaza ceasefire - a new dawn?", "dawn.com", "Gaza ceasefire - a new dawn?"},
 	}
 	for _, c := range cases {
 		if got := stripOutlet(c.title, c.dom); got != c.want {

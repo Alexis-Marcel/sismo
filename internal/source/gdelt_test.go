@@ -83,7 +83,7 @@ func TestParseGKGEnglish(t *testing.T) {
 	if !ghana {
 		t.Error("ghanamma.com row missing")
 	}
-	if got := arts[0]; got.Source != "kbs.co.kr" || got.Country != "KR" || got.URL != "https://world.kbs.co.kr/service/news_view.htm?Seq_Code=206285&lang=e" {
+	if got := arts[0]; got.Source != "kbs.co.kr" || got.Country != "KR" || got.URL != "https://world.kbs.co.kr/service/news_view.htm?lang=e&Seq_Code=206285" {
 		t.Errorf("first article: %+v", got)
 	}
 }

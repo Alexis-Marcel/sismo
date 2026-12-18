@@ -8,7 +8,7 @@
     <docs>http://www.rssboard.org/rss-specification</docs>
     <language>en-us</language>
     <lastBuildDate>Fri, 18 Dec 2026 10:15:34 +0000</lastBuildDate>
-    <managingEditor>rss-help@arxiv.org</managingEditor>
+    
     <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
     <skipDays>
       <day>Sunday</day>
@@ -26,7 +26,7 @@ Abstract: Background: Duplicate adverse event reports may distort statistical an
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>new</arxiv:announce_type>
       <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
-      <dc:creator>G. Niklas Nor\'en, Jos\'e Antonio Maza Larrea, Jim W. Barrett</dc:creator>
+      
     </item>
     <item>
       <title>Reliable Activation Steering under Sampling</title>
@@ -39,7 +39,7 @@ Abstract: Activation steering offers a lightweight way to control the behavior o
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>new</arxiv:announce_type>
       <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
-      <dc:creator>Kristiyan Sakalyan, Niklas Herbster, Tommaso Tosato, Gauthier Gidel, Leo Schwinn</dc:creator>
+      
     </item>
     <item>
       <title>Benchmarking synthetic tabular data generators for structural coherence of behavioral and educational datasets</title>
@@ -54,7 +54,7 @@ Abstract: Synthetic tabular data is increasingly used to share private data in b
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>cross</arxiv:announce_type>
       <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
-      <dc:creator>Mithun Thakkar</dc:creator>
+      
     </item>
     <item>
       <title>AFTD: An Open Programme for Auto-Formalizing Theoretical Domains</title>
@@ -67,7 +67,7 @@ Abstract: AFTD (Auto-Formalizing Theoretical Domains) is an autonomous agent tha
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>cross</arxiv:announce_type>
       <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
-      <dc:creator>Xinrun Wang, Chang Yang, Shiji Xing, Runsheng Yu, Bo Li</dc:creator>
+      
     </item>
     <item>
       <title>Reasoning Language Models: A Blueprint</title>
@@ -82,7 +82,7 @@ Abstract: Reasoning language models (RLMs), also known as Large Reasoning Models
       <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
       <arxiv:DOI>10.1109/TPAMI.2026.3763604</arxiv:DOI>
       <arxiv:journal_reference>IEEE Transactions on Pattern Analysis and Machine Intelligence (December 2026)</arxiv:journal_reference>
-      <dc:creator>Maciej Besta, Julia Barth, Eric Schreiber, Ales Kubicek, Afonso Catarino, Robert Gerstenberger, Piotr Nyczyk, Patrick Iff, Yueling Li, Sam Houliston, Tomasz Sternal, Marcin Copik, Grzegorz Kwa\'sniewski, J\"urgen M\"uller, {\L}ukasz Flis, Hannes Eberhard, Zixuan Chen, Hubert Niewiadomski, Torsten Hoefler</dc:creator>
+      
     </item>
     <item>
       <title>GDEPO: Correctness-Guided Policy Optimization for Formal Automated Theorem Proving</title>
@@ -94,7 +94,7 @@ Abstract: Further training of high-performing models for formal automated theore
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>replace</arxiv:announce_type>
       <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
-      <dc:creator>Zhengqing Yan, Fan Guo, Xinyang Liu, Yi Zhang, Kang Song</dc:creator>
+      
     </item>
     <item>
       <title>Probably Approximately Correct Federated Learning</title>
@@ -107,7 +107,7 @@ Abstract: Federated learning (FL) is a decentralized learning framework that pri
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>replace-cross</arxiv:announce_type>
       <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
-      <dc:creator>Xiaojin Zhang, Anbu Huang, Lixin Fan, Qiang Yang</dc:creator>
+      
     </item>
     <item>
       <title>Inconsistency Handling in Prioritized Databases with Universal Constraints: Complexity Analysis and Links with Active Integrity Constraints</title>
@@ -121,7 +121,7 @@ Abstract: This paper revisits the problem of repairing and querying inconsistent
       <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
       <arxiv:announce_type>replace-cross</arxiv:announce_type>
       <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
-      <dc:creator>Meghyn Bienvenu, Camille Bourgaux</dc:creator>
+      
     </item>
   </channel>
 </rss>

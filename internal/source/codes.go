@@ -27,7 +27,7 @@ var fipsToISO = map[string]string{
 	"MV": "MV", "MX": "MX", "MY": "MY", "MZ": "MZ", "NG": "NE", "NH": "VU", "NI": "NG",
 	"NL": "NL", "NO": "NO", "NP": "NP", "NU": "NI", "NZ": "NZ", "OD": "SS", "PA": "PY",
 	"PE": "PE", "PK": "PK", "PL": "PL", "PM": "PA", "PO": "PT", "PP": "PG", "QA": "QA",
-	"RE": "RE", "RI": "RS", "RO": "RO", "RP": "PH", "RS": "RU", "RW": "RW", "SA": "SA",
+	"RB": "RS", "RE": "RE", "RI": "RS", "RO": "RO", "RP": "PH", "RS": "RU", "RW": "RW", "SA": "SA",
 	"SE": "SC", "SF": "ZA", "SG": "SN", "SI": "SI", "SL": "SL", "SN": "SG", "SO": "SO",
 	"SP": "ES", "SU": "SD", "SW": "SE", "SY": "SY", "SZ": "CH", "TD": "TT", "TH": "TH",
 	"TI": "TJ", "TO": "TG", "TS": "TN", "TT": "TL", "TU": "TR", "TW": "TW", "TX": "TM",
