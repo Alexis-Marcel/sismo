@@ -115,3 +115,56 @@ func TestBuild(t *testing.T) {
 		t.Fatal("unknown profile: no error")
 	}
 }
+
+func TestWorldFillAndShortAliases(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "sismo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	n := 0
+	event := func(title string, score float64) model.Event {
+		e := model.Event{Title: title, Topic: "other", FirstSeen: now, LastSeen: now, Score: score, Countries: []string{"US"}, Sources: 1}
+		if err := st.SaveEvent(ctx, &e); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		a := model.Article{URL: fmt.Sprintf("https://example.org/%d", n), Title: title, Source: "o.example.org", Country: "US", Published: now, Fetched: now}
+		added, err := st.AddArticles(ctx, []model.Article{a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Assign(ctx, added[0].ID, e.ID)
+		return e
+	}
+	ai := event("New AI model released", 3)
+	italian := event("Vicino ai confini della città", 2) // Italian "ai": not AI
+	event("Quiet day at the market", 1)
+
+	// No event is widely covered (one outlet each): the world section still
+	// holds the best scored ones.
+	b, err := Build(ctx, st, nil, Params{Per: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := b.Sections[0]; w.Key != "world" || len(w.Events) != 2 || w.Events[0].ID != ai.ID || w.Events[1].ID != italian.ID {
+		t.Fatalf("world fill: %+v", w)
+	}
+
+	// A short alias matches only as written, a whole word of a title.
+	b, err = Build(ctx, st, nil, Params{Per: 1, Interests: []string{"AI|IA"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := b.Sections[1]
+	for _, e := range got.Events {
+		if e.ID == italian.ID {
+			t.Fatalf("AI matched the Italian ai: %+v", got)
+		}
+	}
+	if len(got.Events) != 1 || got.Events[0].ID != ai.ID {
+		t.Fatalf("short alias: %+v", got)
+	}
+}
