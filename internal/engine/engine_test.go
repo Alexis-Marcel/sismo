@@ -224,20 +224,20 @@ func (c *flakyClusterer) Add(ctx context.Context, arts []model.Article) ([]model
 	return c.fakeClusterer.Add(ctx, arts)
 }
 
-// Articles the clusterer failed on are stored, so never new again: they go
-// with the next batch.
-func TestClustererRetry(t *testing.T) {
+// Without a store that keeps a backlog, the articles the clusterer fails on
+// are stored and not clustered; the fetch itself succeeds, and the status
+// says the clusterer fails until it works again.
+func TestClustererFailure(t *testing.T) {
 	a := &fakeSource{name: "a", interval: time.Hour}
 	cl := &flakyClusterer{}
 	e := New(Options{Sources: []model.Source{a}, Store: &fakeStore{seen: map[string]bool{}}, Clusterer: cl, Logf: t.Logf})
 	e.Once(context.Background())
-	if s := e.Status().Sources[0]; s.LastError != "embedder not ready" || s.New != 2 {
+	if s := e.Status(); s.Sources[0].LastError != "" || s.New != 2 || s.ClusterError != "embedder not ready" || s.ClusterDown.IsZero() || s.Backlog != 2 {
 		t.Fatalf("after the failure %+v", s)
 	}
 	e.Once(context.Background())
-	// The second batch holds the two pending articles and the one new.
-	if cl.added != 3 || len(cl.got) != 5 || e.Status().Sources[0].LastError != "" {
-		t.Fatalf("clustered %d, got %v, status %+v", cl.added, cl.got, e.Status().Sources[0])
+	if s := e.Status(); cl.added != 1 || s.ClusterError != "" || !s.ClusterDown.IsZero() {
+		t.Fatalf("clustered %d, status %+v", cl.added, s)
 	}
 }
 

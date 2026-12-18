@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math/rand/v2"
 	"slices"
@@ -51,6 +52,22 @@ type Options struct {
 	// their state between runs (a JSON file next to the database), so a
 	// restart does not read everything again.
 	StateFile string
+	// Backlog is how many unclustered articles are clustered at a time when
+	// the store keeps a backlog (see Backlogger): 500 when zero.
+	Backlog int
+	// BacklogEvery is how often the backlog is drained: a minute when zero.
+	BacklogEvery time.Duration
+}
+
+// Backlogger is a Store that finds the articles in no event yet: those the
+// clusterer failed on, while the embedder was down or the process stopped
+// between storing and clustering. The engine drains them oldest first, so
+// nothing is lost across an outage or a restart. Articles older than the
+// clusterer's window are clustered too: they make old events that are
+// scored as old and pruned with the rest.
+type Backlogger interface {
+	Unclustered(ctx context.Context, limit int) ([]model.Article, error)
+	CountUnclustered(ctx context.Context) (int, error)
 }
 
 // Stateful is a source that can save what it has read so far (a cursor, the
@@ -65,13 +82,15 @@ type Stateful interface {
 type Engine struct {
 	o      Options
 	ingest sync.Mutex // one batch at a time reaches the store and the clusterer
-	// pending are stored articles the clusterer failed on: they go with the
-	// next batch, since the store will not give them as new again.
-	pending []model.Article
 
 	mu     sync.Mutex
 	status map[string]*SourceStatus
 	pruned time.Time
+	// The clusterer's state: its last error and since when it fails, and
+	// the articles waiting for it.
+	clusterErr   string
+	clusterSince time.Time
+	backlog      int
 
 	startOnce sync.Once
 	quietTill time.Time       // nothing rises before then (cold start)
@@ -106,6 +125,13 @@ type Status struct {
 	Changed int            `json:"events_changed"`
 	Risen   int            `json:"events_risen"`
 	Pruned  time.Time      `json:"last_prune,omitzero"`
+	// Backlog is the articles stored but in no event yet, waiting for the
+	// clusterer (its embedder may be down).
+	Backlog int `json:"backlog"`
+	// ClusterError is the clusterer's last error while it fails (an
+	// embedder down, say), since ClusterDown; empty when it works.
+	ClusterError string    `json:"cluster_error,omitempty"`
+	ClusterDown  time.Time `json:"cluster_down_since,omitzero"`
 }
 
 // New makes an engine; Run starts it.
@@ -128,6 +154,12 @@ func New(o Options) *Engine {
 	if o.ColdQuiet == 0 {
 		o.ColdQuiet = 2 * time.Hour
 	}
+	if o.Backlog <= 0 {
+		o.Backlog = 500
+	}
+	if o.BacklogEvery <= 0 {
+		o.BacklogEvery = time.Minute
+	}
 	e := &Engine{o: o, status: map[string]*SourceStatus{}, warm: map[string]bool{}, muted: map[int64]bool{}}
 	for _, s := range o.Sources {
 		e.status[s.Name()] = &SourceStatus{Name: s.Name(), Interval: s.Interval(), Every: s.Interval().String()}
@@ -143,6 +175,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		wg.Go(func() { e.loop(ctx, s) })
 	}
 	wg.Go(func() { e.pruneLoop(ctx) })
+	if b, ok := e.o.Store.(Backlogger); ok {
+		wg.Go(func() { e.backlogLoop(ctx, b) })
+	}
 	if r, ok := e.o.Clusterer.(Refresher); ok {
 		wg.Go(func() { e.refreshLoop(ctx, r) })
 	}
@@ -151,7 +186,8 @@ func (e *Engine) Run(ctx context.Context) error {
 }
 
 // Once fetches every source once, in parallel, and returns when all are done.
-// A source's error is logged and counted, not returned.
+// A source's error is logged and counted, not returned. Then it clusters the
+// backlog, if any.
 func (e *Engine) Once(ctx context.Context) {
 	e.start(ctx)
 	var wg sync.WaitGroup
@@ -159,6 +195,9 @@ func (e *Engine) Once(ctx context.Context) {
 		wg.Go(func() { e.fetch(ctx, s) })
 	}
 	wg.Wait()
+	if b, ok := e.o.Store.(Backlogger); ok {
+		e.drain(ctx, b)
+	}
 }
 
 func (e *Engine) loop(ctx context.Context, s model.Source) {
@@ -239,42 +278,108 @@ func (e *Engine) fetch(ctx context.Context, s model.Source) bool {
 	return err == nil
 }
 
-// maxPending caps the articles kept for the clusterer while it fails.
-const maxPending = 5000
-
+// ingestArticles stores the articles and clusters the new ones. Only a store
+// error fails it: articles the clusterer fails on are stored, in no event,
+// and wait in the backlog for the next drain.
 func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article, quiet bool) (fresh []model.Article, changed, risen []model.Event, err error) {
 	e.ingest.Lock()
 	defer e.ingest.Unlock()
-	if len(arts) > 0 {
-		fresh, err = e.o.Store.AddArticles(ctx, arts)
-		if err != nil {
-			return nil, nil, nil, err
-		}
+	if len(arts) == 0 {
+		return nil, nil, nil, nil
 	}
-	batch := append(e.pending, fresh...)
-	if len(batch) == 0 {
-		return fresh, nil, nil, nil
+	if fresh, err = e.o.Store.AddArticles(ctx, arts); err != nil || len(fresh) == 0 {
+		return fresh, nil, nil, err
 	}
+	changed, risen, cerr := e.cluster(ctx, fresh, quiet)
+	if cerr != nil {
+		e.mu.Lock()
+		e.backlog += len(fresh)
+		e.mu.Unlock()
+	}
+	return fresh, changed, risen, nil
+}
+
+// cluster gives stored articles to the clusterer in one store transaction and
+// records how it went. Called with the ingest lock held.
+func (e *Engine) cluster(ctx context.Context, arts []model.Article, quiet bool) (changed, risen []model.Event, err error) {
 	err = e.batch(ctx, func(ctx context.Context) error {
-		if changed, risen, err = e.o.Clusterer.Add(ctx, batch); err != nil {
+		if changed, risen, err = e.o.Clusterer.Add(ctx, arts); err != nil {
 			return err
 		}
 		risen = e.hush(ctx, quiet, changed, risen)
 		return nil
 	})
-	if err != nil {
-		if len(batch) > maxPending {
-			e.o.Logf("cluster: dropping %d articles left unclustered", len(batch)-maxPending)
-			batch = batch[len(batch)-maxPending:]
-		}
-		e.pending = batch
-		return fresh, nil, nil, err
+	if err != nil && ctx.Err() != nil {
+		return nil, nil, err // stopping, not failing
 	}
-	e.pending = nil
+	e.mu.Lock()
+	switch {
+	case err != nil && e.clusterErr == "":
+		e.clusterErr, e.clusterSince = err.Error(), time.Now()
+		e.mu.Unlock()
+		e.o.Logf("cluster: %d articles wait in the backlog, error=%q", len(arts), err.Error())
+	case err != nil:
+		e.clusterErr = err.Error()
+		e.mu.Unlock()
+	case e.clusterErr != "":
+		e.o.Logf("cluster: works again after %s", time.Since(e.clusterSince).Round(time.Second))
+		e.clusterErr, e.clusterSince = "", time.Time{}
+		e.mu.Unlock()
+	default:
+		e.mu.Unlock()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
 	if e.o.OnChanged != nil && len(changed) > 0 {
 		e.o.OnChanged(ctx, changed)
 	}
-	return fresh, changed, risen, nil
+	return changed, risen, nil
+}
+
+// backlogLoop drains the backlog at start, then every BacklogEvery.
+func (e *Engine) backlogLoop(ctx context.Context, b Backlogger) {
+	t := time.NewTicker(e.o.BacklogEvery)
+	defer t.Stop()
+	for {
+		e.drain(ctx, b)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// drain clusters the backlog, Backlog articles at a time and oldest first,
+// until it is empty or the clusterer fails. What it clusters is quiet: an
+// event rising in it is reported only if it still rises with fresh news.
+func (e *Engine) drain(ctx context.Context, b Backlogger) {
+	for ctx.Err() == nil {
+		e.ingest.Lock()
+		arts, err := b.Unclustered(ctx, e.o.Backlog)
+		var cerr error
+		if err == nil && len(arts) > 0 {
+			_, _, cerr = e.cluster(ctx, arts, true)
+		}
+		n, nerr := b.CountUnclustered(ctx)
+		e.ingest.Unlock()
+		if err != nil || nerr != nil {
+			if ctx.Err() == nil {
+				e.o.Logf("backlog error=%q", errors.Join(err, nerr).Error())
+			}
+			return
+		}
+		e.mu.Lock()
+		e.backlog = n
+		e.mu.Unlock()
+		if len(arts) > 0 && cerr == nil {
+			e.o.Logf("backlog clustered=%d left=%d", len(arts), n)
+		}
+		if cerr != nil || len(arts) < e.o.Backlog || n == 0 {
+			return
+		}
+	}
 }
 
 // Batcher is a Store that can group writes: Batch runs fn with a context whose
@@ -385,7 +490,8 @@ func (e *Engine) Prune(ctx context.Context) {
 func (e *Engine) Status() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := Status{Sources: []SourceStatus{}, Pruned: e.pruned}
+	out := Status{Sources: []SourceStatus{}, Pruned: e.pruned, Backlog: e.backlog,
+		ClusterError: e.clusterErr, ClusterDown: e.clusterSince}
 	for _, s := range e.status {
 		out.Sources = append(out.Sources, *s)
 		out.Fetched += s.Fetched
