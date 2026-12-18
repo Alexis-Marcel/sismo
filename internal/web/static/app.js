@@ -21,7 +21,9 @@ const state = {
   selected: 0,
   rising: null, // ids rising at the last refresh; null before the first
   hot: 0,
-  view: "top", // "top" or "lines"
+  view: "top", // "top", "lines" or "feed"
+  feed: null, // the last /api/brief answer
+  feedState: "", // "", "loading", "soon" (no /api/brief) or "fail"
   stories: [],
   trail: [], // the detail views opened, the current last: ["event", id] or ["story", id]
 };
@@ -64,6 +66,15 @@ const TEXT = {
     smaller: (n) => `+ ${n} plus petits`,
     updated: (t) => `mis à jour à ${t} UTC`, offline: "hors ligne, nouvelle tentative",
     langSwitch: "Langue",
+    tabFeed: "Mon fil", myCountry: "Mon pays", withNeighbors: "et pays voisins", interests: "Mes intérêts",
+    addInterest: "ajouter un intérêt…", removeInterest: (k) => `Retirer ${k}`, suggest: "Idées",
+    suggestions: ["tech", "écologie", "mécanique", "maths", "Formula 1", "espace", "santé", "économie"],
+    secWorld: "Le monde", secNeighbors: "Pays voisins", feedNone: "Rien pour l'instant dans cette rubrique.",
+    feedSoon: "Mon fil n'est pas encore disponible sur ce serveur.", feedLoading: "chargement…",
+    feedFail: "Mon fil n'a pas pu être chargé, nouvelle tentative à la prochaine mise à jour.",
+    profile: "Profil", localProfile: "Réglages de ce navigateur", newProfile: "+ Nouveau profil",
+    newProfileAsk: "Nom du nouveau profil :", deleteProfile: "Supprimer ce profil", deleteAsk: (n) => `Supprimer le profil « ${n} » ?`,
+    saveFail: "Le profil n'a pas pu être enregistré.",
   },
   en: {
     title: "sismo · the world's seismograph",
@@ -100,6 +111,15 @@ const TEXT = {
     smaller: (n) => `+ ${n} smaller`,
     updated: (t) => `updated ${t} UTC`, offline: "offline, retrying",
     langSwitch: "Language",
+    tabFeed: "My feed", myCountry: "My country", withNeighbors: "and neighbours", interests: "My interests",
+    addInterest: "add an interest…", removeInterest: (k) => `Remove ${k}`, suggest: "Ideas",
+    suggestions: ["tech", "ecology", "engineering", "maths", "Formula 1", "space", "health", "economy"],
+    secWorld: "The world", secNeighbors: "Neighbouring countries", feedNone: "Nothing in this section yet.",
+    feedSoon: "My feed is not available on this server yet.", feedLoading: "loading…",
+    feedFail: "My feed could not be loaded, trying again at the next update.",
+    profile: "Profile", localProfile: "This browser's settings", newProfile: "+ New profile",
+    newProfileAsk: "Name of the new profile:", deleteProfile: "Delete this profile", deleteAsk: (n) => `Delete the profile "${n}"?`,
+    saveFail: "The profile could not be saved.",
   },
 };
 const LOCALE = { fr: "fr-FR", en: "en-GB" };
@@ -207,16 +227,26 @@ function radius(score, max) {
   return 2.5 + 15 * Math.sqrt(Math.max(score, 0) / Math.max(max, 1));
 }
 
+// shown is the events the map draws: the feed's when "My feed" is open,
+// the top stories otherwise.
+function shown() {
+  if (state.view !== "feed" || !state.feed) return state.events;
+  const seen = new Map();
+  for (const sec of state.feed.sections || []) for (const e of sec.events || []) if (!seen.has(e.id)) seen.set(e.id, e);
+  return [...seen.values()];
+}
+
 function drawMarks() {
   const w = state.world;
   const marks = $("marks");
   const lands = document.querySelectorAll(".land");
-  const placed = state.events.filter((e) => e.places.length && w.centres[e.places[0]]);
+  const events = shown();
+  const placed = events.filter((e) => e.places.length && w.centres[e.places[0]]);
   const max = Math.max(1, ...placed.map((e) => e.score));
   const covered = new Set(placed.map((e) => e.places[0]));
   lands.forEach((l) => l.classList.toggle("on", covered.has(l.dataset.iso)));
 
-  const rising = new Set(state.events.filter((e) => e.rising).map((e) => e.id));
+  const rising = new Set(events.filter((e) => e.rising).map((e) => e.id));
   // a story pulses once when it starts rising; at first load, only the five strongest
   const fresh = state.rising === null
     ? new Set(placed.filter((e) => e.rising).slice(0, 5).map((e) => e.id))
@@ -264,26 +294,26 @@ function drawMarks() {
   }
   $("labels").replaceChildren(...labels);
 
-  const unplaced = state.events.length - placed.length;
+  const unplaced = events.length - placed.length;
   $("unplaced").textContent = unplaced ? t("unplaced", num(unplaced)) : "";
   focus();
 }
 
 function focus() {
   const id = state.hot || state.selected;
-  const e = state.events.find((x) => x.id === id);
+  const e = shown().find((x) => x.id === id);
   $("map").classList.toggle("dim", !!e);
   document.querySelectorAll(".mark").forEach((m) => m.classList.toggle("hot", +m.dataset.id === id));
   const places = new Set(e ? e.places : []);
   document.querySelectorAll(".land").forEach((l) => l.classList.toggle("focus", places.has(l.dataset.iso)));
-  document.querySelectorAll("#list li").forEach((li) => li.classList.toggle("hot", +li.dataset.id === state.hot));
+  document.querySelectorAll("#list li, #feed li").forEach((li) => li.classList.toggle("hot", +li.dataset.id === state.hot));
 }
 
 function hover(id, ev) {
   state.hot = id;
   focus();
   const tip = $("tip");
-  const e = state.events.find((x) => x.id === id);
+  const e = shown().find((x) => x.id === id);
   if (!e) { tip.hidden = true; return; }
   tip.replaceChildren(
     el("b", null, e.title),
@@ -322,8 +352,13 @@ function drawTopics(topics) {
 }
 
 function drawList() {
-  const top = state.events.slice(0, 60);
-  $("list").replaceChildren(...top.map((e, i) => el("li", {
+  $("list").replaceChildren(...state.events.slice(0, 60).map((e, i) => row(e, i)));
+}
+
+// row is one event of a list: rank, title, score, and a line of figures
+// (the feed adds why it was picked).
+function row(e, i, why) {
+  return el("li", {
     "data-id": e.id,
     on: { click: () => open(e.id), mouseenter: () => { state.hot = e.id; focus(); }, mouseleave: () => { state.hot = 0; focus(); } },
   },
@@ -336,7 +371,8 @@ function drawList() {
     el("span", null, t("outlets", num(e.sources))),
     el("span", { title: e.countries.map(name).join(", ") }, t("countries", num(e.countries.length))),
     e.places.length ? el("span", { title: e.places.map(name).join(", ") }, "→ " + e.places[0]) : null),
-  )));
+  why ? el("div", { class: "why" }, why) : null,
+  );
 }
 
 /* ---------- detail ---------- */
@@ -359,7 +395,8 @@ function show() {
 function mount(...kids) {
   $("detail").replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined));
   const prev = state.trail[state.trail.length - 2];
-  $("back").textContent = prev ? (prev[0] === "story" ? t("backLine") : t("backStory")) : state.view === "lines" ? t("backLines") : t("backTop");
+  $("back").textContent = prev ? (prev[0] === "story" ? t("backLine") : t("backStory"))
+    : state.view === "lines" ? t("backLines") : state.view === "feed" ? "← " + t("tabFeed") : t("backTop");
   $("list-view").hidden = true;
   $("detail-view").hidden = false;
   $("detail-view").scrollTop = 0;
@@ -529,9 +566,250 @@ function setView(v) {
   state.view = v;
   $("tab-top").setAttribute("aria-selected", String(v === "top"));
   $("tab-lines").setAttribute("aria-selected", String(v === "lines"));
+  $("tab-feed").setAttribute("aria-selected", String(v === "feed"));
   $("topics").hidden = $("list").hidden = v !== "top";
   $("lines").hidden = $("lines-head").hidden = v !== "lines";
+  $("prefs").hidden = $("feed").hidden = v !== "feed";
   if (!$("detail-view").hidden) { state.trail = []; close(); }
+  if (state.world) { state.rising = undefined; drawMarks(); }
+  if (v === "feed") {
+    drawPrefs(); drawFeed();
+    if (profiles.list === null && !profiles.asked) {
+      profiles.asked = true;
+      loadProfiles().then(() => { drawPrefs(); loadFeed(); });
+    } else if (!state.feed) loadFeed();
+  }
+}
+
+/* ---------- my feed ---------- */
+
+// prefs are the reader's country, neighbours and interests, kept in
+// localStorage; the country defaults to the browser language's region.
+function browserCountry() {
+  for (const l of navigator.languages || [navigator.language]) {
+    try { const r = new Intl.Locale(l).maximize().region; if (r && /^[A-Z]{2}$/.test(r)) return r; } catch (_) { /* bad tag */ }
+  }
+  return "FR";
+}
+
+function loadPrefs() {
+  const p = { country: browserCountry(), neighbors: true, interests: ["tech"] };
+  try {
+    const s = JSON.parse(localStorage.getItem("sismo.feed") || "null");
+    if (s && typeof s === "object") {
+      if (typeof s.country === "string" && /^[A-Z]{2}$/.test(s.country)) p.country = s.country;
+      if (typeof s.neighbors === "boolean") p.neighbors = s.neighbors;
+      if (Array.isArray(s.interests)) p.interests = s.interests.filter((k) => typeof k === "string" && k.trim()).slice(0, 12);
+    }
+  } catch (_) { /* storage off or bad JSON */ }
+  return p;
+}
+const prefs = loadPrefs();
+const local = { ...prefs, interests: [...prefs.interests] }; // the browser's own settings, kept while a profile is shown
+
+// Profiles live on the server (one instance, several readers): when one is
+// chosen, the settings are its own and edits are saved to it; localStorage
+// keeps only its name. Without /api/profiles (404) or in read-only mode
+// (403), the settings stay in this browser.
+const profiles = { list: null, writable: false, name: "", saving: 0, err: "" };
+try { profiles.name = localStorage.getItem("sismo.profile") || ""; } catch (_) { /* storage off */ }
+
+async function loadProfiles() {
+  try {
+    const r = await fetch("api/profiles", { credentials: "same-origin", cache: "no-store" });
+    if (!r.ok) throw new Error("api/profiles: " + r.status);
+    const d = await r.json();
+    profiles.list = (Array.isArray(d) ? d : d.profiles || []).filter((p) => p && typeof p.name === "string" && p.name);
+    profiles.writable = true;
+  } catch (_) {
+    profiles.list = null;
+    profiles.writable = false;
+  }
+  // a profile gone or out of reach: this browser's settings, the stored name kept for next time
+  if (!pickProfile(profiles.name, false)) { const n = profiles.name; pickProfile("", false); if (!profiles.list) remember(n); }
+}
+
+// pickProfile shows a profile's settings ("" for this browser's); false when it does not exist.
+function pickProfile(n, reload = true) {
+  const p = n && profiles.list ? profiles.list.find((x) => x.name === n) : null;
+  if (n && !p) return false;
+  profiles.name = n;
+  remember(n);
+  const src = p || local;
+  prefs.country = typeof src.country === "string" && /^[A-Z]{2}$/.test(src.country) ? src.country : local.country;
+  prefs.neighbors = src.neighbors === undefined ? true : !!(Array.isArray(src.neighbors) ? src.neighbors.length : src.neighbors);
+  prefs.interests = Array.isArray(src.interests) ? src.interests.filter((k) => typeof k === "string").slice(0, 12) : [];
+  profiles.err = "";
+  if (state.view === "feed") drawPrefs();
+  if (reload) { state.rising = undefined; loadFeed(); }
+  return true;
+}
+
+function remember(n) {
+  try { if (n) localStorage.setItem("sismo.profile", n); else localStorage.removeItem("sismo.profile"); } catch (_) { /* storage off */ }
+}
+
+function profileBody() {
+  return { name: profiles.name, country: prefs.country, neighbors: prefs.neighbors, interests: prefs.interests };
+}
+
+async function putProfile(body) {
+  const r = await fetch("api/profiles/" + encodeURIComponent(body.name), {
+    method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (r.status === 403) profiles.writable = false;
+  if (!r.ok) throw new Error("api/profiles: " + r.status);
+  const i = profiles.list.findIndex((x) => x.name === body.name);
+  if (i >= 0) profiles.list[i] = body; else profiles.list.push(body);
+}
+
+async function newProfile() {
+  const n = (window.prompt(t("newProfileAsk")) || "").trim().slice(0, 40);
+  if (!n) { drawPrefs(); return; }
+  if (profiles.list.some((x) => x.name === n)) { pickProfile(n); return; }
+  try { await putProfile({ name: n, country: prefs.country, neighbors: prefs.neighbors, interests: [...prefs.interests] }); }
+  catch (err) { console.error(err); profiles.err = t("saveFail"); drawPrefs(); return; }
+  pickProfile(n);
+}
+
+async function deleteProfile() {
+  const n = profiles.name;
+  if (!n || !window.confirm(t("deleteAsk", n))) return;
+  try {
+    const r = await fetch("api/profiles/" + encodeURIComponent(n), { method: "DELETE", credentials: "same-origin" });
+    if (!r.ok) throw new Error("api/profiles: " + r.status);
+    profiles.list = profiles.list.filter((x) => x.name !== n);
+    pickProfile("");
+  } catch (err) { console.error(err); profiles.err = t("saveFail"); drawPrefs(); }
+}
+
+let saveTimer = 0;
+function savePrefs() {
+  state.rising = undefined;
+  if (!profiles.name) {
+    Object.assign(local, { country: prefs.country, neighbors: prefs.neighbors, interests: [...prefs.interests] });
+    try { localStorage.setItem("sismo.feed", JSON.stringify(local)); } catch (_) { /* storage off */ }
+    loadFeed();
+    return;
+  }
+  // a profile: save it once the edits pause, then ask its feed again
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const before = profiles.err + profiles.writable;
+    try { await putProfile(profileBody()); profiles.err = ""; } catch (err) { console.error(err); profiles.err = t("saveFail"); }
+    // redraw only when the outcome changed: a redraw would drop what is being typed
+    if (state.view === "feed" && profiles.err + profiles.writable !== before) drawPrefs();
+    loadFeed();
+  }, 600);
+}
+
+function addInterest(k) {
+  k = k.replace(/,/g, " ").trim().replace(/\s+/g, " ").slice(0, 40); // a comma would split it in the query
+  if (!k || prefs.interests.some((x) => x.toLowerCase() === k.toLowerCase()) || prefs.interests.length >= 12) return;
+  prefs.interests.push(k);
+  drawPrefs();
+  savePrefs();
+}
+
+function drawPrefs() {
+  const codes = Object.keys((state.world && state.world.names) || {});
+  if (!codes.includes(prefs.country)) codes.push(prefs.country);
+  const country = el("select", { "aria-label": t("myCountry"), on: { change: (ev) => { prefs.country = ev.target.value; savePrefs(); } } },
+    codes.map((c) => [c, name(c)]).sort((a, b) => a[1].localeCompare(b[1], LOCALE[lang]))
+      .map(([c, n]) => el("option", { value: c, selected: c === prefs.country ? "" : null }, n)));
+  const near = el("label", { class: "toggle" },
+    el("input", { type: "checkbox", checked: prefs.neighbors ? "" : null,
+      on: { change: (ev) => { prefs.neighbors = ev.target.checked; savePrefs(); } } }), t("withNeighbors"));
+  const input = el("input", { type: "text", class: "add", placeholder: t("addInterest"), "aria-label": t("addInterest"), maxlength: "40",
+    on: { keydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); const v = ev.target.value; ev.target.value = ""; addInterest(v); $("prefs").querySelector(".add").focus(); } } } });
+  const chips = prefs.interests.map((k, i) => el("span", { class: "chip" }, k,
+    el("button", { type: "button", "aria-label": t("removeInterest", k), title: t("removeInterest", k),
+      on: { click: () => { prefs.interests.splice(i, 1); drawPrefs(); savePrefs(); } } }, "×")));
+  const have = new Set(prefs.interests.map((x) => x.toLowerCase()));
+  const ideas = t("suggestions").filter((k) => !have.has(k.toLowerCase())).slice(0, 5)
+    .map((k) => el("button", { type: "button", class: "idea", on: { click: () => addInterest(k) } }, "+ " + k));
+  const ro = !!profiles.name && !profiles.writable; // a profile this page may not change
+  if (ro) { country.disabled = true; near.querySelector("input").disabled = true; input.disabled = true; chips.forEach((c) => c.querySelector("button").remove()); }
+  let who = null;
+  if (profiles.list) {
+    const pick = el("select", { "aria-label": t("profile"), on: { change: (ev) => {
+      if (ev.target.value === "\u0000new") newProfile(); else pickProfile(ev.target.value);
+    } } },
+    el("option", { value: "", selected: profiles.name ? null : "" }, t("localProfile")),
+    profiles.list.map((p) => el("option", { value: p.name, selected: p.name === profiles.name ? "" : null }, p.name)),
+    profiles.writable ? el("option", { value: "\u0000new" }, t("newProfile")) : null);
+    who = el("div", { class: "prefs-row" }, el("span", { class: "k" }, t("profile")), pick,
+      profiles.name && profiles.writable ? el("button", { type: "button", class: "idea", title: t("deleteProfile"), "aria-label": t("deleteProfile"), on: { click: deleteProfile } }, "×") : null,
+      profiles.err ? el("span", { class: "warm" }, profiles.err) : null);
+  }
+  $("prefs").replaceChildren(...[
+    who,
+    el("div", { class: "prefs-row" }, el("span", { class: "k" }, t("myCountry")), country, near),
+    el("div", { class: "prefs-row" }, el("span", { class: "k" }, t("interests")), chips, input),
+    ideas.length && !ro ? el("div", { class: "prefs-row ideas" }, el("span", { class: "k" }, t("suggest")), ideas) : null,
+  ].filter(Boolean));
+}
+
+function briefURL() {
+  if (profiles.name) return "api/brief?profile=" + encodeURIComponent(profiles.name) + "&since=24h&per=5";
+  const q = [`country=${encodeURIComponent(prefs.country)}`, `neighbors=${prefs.neighbors ? 1 : 0}`,
+    `interests=${prefs.interests.map(encodeURIComponent).join(",")}`, "since=24h", "per=5"];
+  return "api/brief?" + q.join("&");
+}
+
+let feedAsk = 0;
+async function loadFeed() {
+  const ask = ++feedAsk;
+  if (!state.feed) { state.feedState = "loading"; drawFeed(); }
+  let d;
+  try {
+    const r = await fetch(briefURL(), { credentials: "same-origin", cache: "no-store" });
+    if (ask !== feedAsk) return;
+    if (r.status === 404 || r.status === 405) { state.feed = null; state.feedState = "soon"; }
+    else if (!r.ok) throw new Error("api/brief: " + r.status);
+    else {
+      d = await r.json();
+      if (ask !== feedAsk) return;
+      for (const sec of d.sections || []) for (const e of sec.events || []) { e.places ||= []; e.countries ||= []; e.langs ||= []; }
+      state.feed = d; state.feedState = "";
+    }
+  } catch (err) {
+    console.error(err);
+    if (ask !== feedAsk) return;
+    state.feedState = "fail";
+  }
+  drawFeed();
+  if (state.view === "feed" && state.world) drawMarks();
+}
+
+function sectionTitle(sec) {
+  switch (sec.kind) {
+    case "world": return [t("secWorld"), ""];
+    case "country": return [name(sec.code || (state.feed && state.feed.country)), ""];
+    case "neighbors": return [t("secNeighbors"), ((state.feed && state.feed.neighbors) || []).map(name).join(", ")];
+    default: {
+      const k = String(sec.interest || sec.key || "");
+      return [k.charAt(0).toLocaleUpperCase(LOCALE[lang]) + k.slice(1), ""];
+    }
+  }
+}
+
+function drawFeed() {
+  const box = $("feed");
+  const msg = (k) => box.replaceChildren(el("p", { class: "empty" }, t(k)));
+  if (!state.feed) {
+    if (state.feedState === "soon") return msg("feedSoon");
+    if (state.feedState === "fail") return msg("feedFail");
+    return msg("feedLoading");
+  }
+  box.replaceChildren(...(state.feed.sections || []).map((sec) => {
+    const [title, sub] = sectionTitle(sec);
+    const evs = Array.isArray(sec.events) ? sec.events : [];
+    return el("section", { class: "fsec" },
+      el("h3", null, title, sub ? el("span", { title: sub }, sub) : null),
+      evs.length ? el("ol", { class: "list" }, evs.map((e, i) => row(e, i, typeof e.why === "string" ? e.why : "")))
+        : el("p", { class: "none" }, t("feedNone")));
+  }));
 }
 
 /* ---------- seismograph ---------- */
@@ -620,6 +898,7 @@ function redraw() {
   if (state.world) { state.rising = undefined; drawMarks(); }
   drawList();
   drawLines();
+  if (state.view === "feed") { drawPrefs(); drawFeed(); }
   if (state.act) {
     drawStrip(state.act);
     $("f-events").textContent = num(state.act.events);
@@ -647,6 +926,7 @@ async function refresh() {
     $("f-rising").textContent = num(act.rising);
     $("f-countries").textContent = num(act.countries);
     state.loaded = true;
+    if (state.view === "feed") loadFeed();
     $("updated").textContent = t("updated", hhmm(state.now));
   } catch (err) {
     console.error(err);
@@ -662,6 +942,7 @@ async function start() {
   $("back").addEventListener("click", close);
   $("tab-top").addEventListener("click", () => setView("top"));
   $("tab-lines").addEventListener("click", () => setView("lines"));
+  $("tab-feed").addEventListener("click", () => setView("feed"));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   state.world = await get("world.json");
   drawWorld();

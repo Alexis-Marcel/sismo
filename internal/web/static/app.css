@@ -80,7 +80,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 460px; min-height: 0
 /* panel */
 .panel { border-left: 1px solid var(--line); background: var(--bg-2); min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .panel > div { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.panel-head { display: flex; align-items: baseline; justify-content: space-between; padding: 18px 22px 10px; }
+.panel-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; padding: 18px 22px 10px; }
 h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--text-2); }
 #updated { font: 11px var(--mono); }
 .topics { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 22px 12px; border-bottom: 1px solid var(--line); }
@@ -121,8 +121,8 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-t
 .group .o { color: var(--muted); font: 11px var(--mono); margin-top: 1px; }
 
 /* tabs */
-.tabs { display: flex; gap: 18px; }
-.tabs button { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); padding-bottom: 3px; border-bottom: 1px solid transparent; }
+.tabs { display: flex; gap: 14px; }
+.tabs button { white-space: nowrap; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding-bottom: 3px; border-bottom: 1px solid transparent; }
 .tabs button:hover { color: var(--text-2); }
 .tabs button[aria-selected="true"] { color: var(--text-2); border-bottom-color: var(--text-2); }
 
@@ -196,3 +196,30 @@ h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-t
 .langs button[aria-pressed="true"] { color: var(--text); border-color: var(--line-2); }
 .group .nolink { display: block; padding: 6px 0; }
 .bar .figures { margin-left: auto; }
+
+/* my feed */
+.prefs { padding: 2px 22px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.prefs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; font-size: 12px; }
+.prefs-row .k { color: var(--muted); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; width: 86px; flex: none; }
+.prefs select, .prefs input.add { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line-2); padding: 2px 6px; border-radius: 2px; }
+.prefs select { max-width: 170px; }
+.prefs input.add { width: 140px; }
+.prefs input.add::placeholder { color: var(--muted); }
+.prefs select:focus, .prefs input:focus { outline: none; border-color: var(--text-2); }
+.toggle { display: flex; align-items: center; gap: 5px; color: var(--text-2); cursor: pointer; }
+.toggle input { accent-color: var(--text-2); margin: 0; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px 1px 8px; border: 1px solid var(--line-2); border-radius: 10px; color: var(--text); background: #141a21; }
+.chip button { color: var(--muted); padding: 0 3px; font-size: 13px; line-height: 1; }
+.chip button:hover { color: var(--text); }
+.ideas .idea { color: var(--muted); font-size: 11.5px; }
+.ideas .idea:hover { color: var(--text-2); }
+.feed { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.fsec h3 { display: flex; justify-content: space-between; gap: 12px; margin: 0; padding: 14px 22px 6px; border-bottom: 1px solid var(--line);
+  font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--text-2); }
+.fsec h3 span { font: 400 11px var(--mono); color: var(--muted); letter-spacing: 0; text-transform: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fsec .list { overflow: visible; flex: none; }
+.fsec .none { margin: 0; padding: 10px 22px; color: var(--muted); font-size: 12px; }
+.why { grid-column: 2; margin-top: 3px; color: var(--text-2); font-size: 11.5px; }
+.why::before { content: "↳ "; color: var(--muted); }
+#feed > .empty { padding: 18px 22px; color: var(--muted); }
+.prefs { flex: none; }
