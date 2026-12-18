@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -23,8 +24,8 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/mcpserver"
 	"github.com/Alexis-Marcel/sismo/internal/model"
-	"github.com/Alexis-Marcel/sismo/internal/story"
 	"github.com/Alexis-Marcel/sismo/internal/news"
+	"github.com/Alexis-Marcel/sismo/internal/story"
 	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -33,20 +34,21 @@ var version = "dev"
 
 // Config is what sismo runs with: flags and environment.
 type Config struct {
-	Version     string
-	DB          string        // SQLite file
-	Transport   string        // "stdio" or "http"
-	Addr        string        // listen address for http
-	Token       string        // bearer token for http; empty: open to all who reach it
-	Once        bool          // fetch every source once, print the top stories and exit
-	ServeOnly   bool          // serve the database as it is: no source read, no embedder
-	EmbedURL    string        // OpenAI-compatible base URL; empty: the hash embedder
-	EmbedModel  string        // e.g. bge-m3
-	EmbedKey    string        // API key, may be empty
-	EmbedPrefix string        // put before each text embedded (some models want "query: ")
-	Sources     []string      // the sources to run; empty: all
-	FeedsFile   string        // JSON list of feeds replacing the default ones
-	Retention   time.Duration // how long news is kept
+	Version       string
+	DB            string        // SQLite file
+	Transport     string        // "stdio" or "http"
+	Addr          string        // listen address for http
+	Token         string        // bearer token for http; empty: open to all who reach it
+	Once          bool          // fetch every source once, print the top stories and exit
+	ServeOnly     bool          // serve the database as it is: no source read, no embedder
+	EmbedURL      string        // OpenAI-compatible base URL; empty: the hash embedder
+	EmbedModel    string        // e.g. bge-m3
+	EmbedKey      string        // API key, may be empty
+	EmbedPrefix   string        // put before each text embedded (some models want "query: ")
+	EmbedParallel int           // embedding requests in flight at once; 0: the embedder's default
+	Sources       []string      // the sources to run; empty: all
+	FeedsFile     string        // JSON list of feeds replacing the default ones
+	Retention     time.Duration // how long news is kept
 }
 
 // Clusterer groups articles into events; Load reads the active events back
@@ -192,7 +194,7 @@ func configFromEnv() (Config, error) {
 	cfg := Config{
 		Version:  version,
 		EmbedURL: os.Getenv("SISMO_EMBED_URL"), EmbedModel: os.Getenv("SISMO_EMBED_MODEL"),
-		EmbedPrefix: os.Getenv("SISMO_EMBED_PREFIX"), FeedsFile: os.Getenv("SISMO_FEEDS_FILE"),
+		EmbedPrefix: os.Getenv("SISMO_EMBED_PREFIX"), EmbedParallel: atoiOr(os.Getenv("SISMO_EMBED_PARALLEL"), 0), FeedsFile: os.Getenv("SISMO_FEEDS_FILE"),
 	}
 	var err error
 	if cfg.EmbedKey, err = secret("SISMO_EMBED_KEY"); err != nil {
@@ -321,6 +323,14 @@ func envBool(k string) bool {
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
+	}
+	return def
+}
+
+// atoiOr reads a positive number, or gives def.
+func atoiOr(s string, def int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && n > 0 {
+		return n
 	}
 	return def
 }

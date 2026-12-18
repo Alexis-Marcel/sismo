@@ -43,6 +43,9 @@ var (
 			return embed.NewHash(512)
 		}
 		var opts []embed.Option
+		if cfg.EmbedParallel > 0 {
+			opts = append(opts, embed.WithParallel(cfg.EmbedParallel))
+		}
 		if cfg.EmbedPrefix != "" {
 			opts = append(opts, embed.WithPrefix(cfg.EmbedPrefix))
 		}

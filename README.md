@@ -85,6 +85,7 @@ once: the token becomes a cookie and leaves the address. Its JSON is at `/api/ev
 | `SISMO_EMBED_MODEL` | | the embedding model, a multilingual one (`sismo-embed` in the compose file: `paraphrase-multilingual` with its threads capped) |
 | `SISMO_EMBED_KEY`, `SISMO_EMBED_KEY_FILE` | | the API's key, when it needs one (the file wins) |
 | `SISMO_EMBED_PREFIX` | | a text put before each title, for the models trained with one (e5: `query: `) |
+| `SISMO_EMBED_PARALLEL` | 2 | embedding requests in flight at once |
 | `SISMO_SOURCES` | all | the sources to run, by commas: `gdelt,rss,hn,arxiv` |
 | `SISMO_FEEDS_FILE` | built-in list | a JSON list of feeds replacing the built-in ones |
 | `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins); without one, sismo warns that anyone who reaches it can use it |
