@@ -263,3 +263,20 @@ func TestConcurrentAdd(t *testing.T) {
 		t.Fatalf("event %+v", e)
 	}
 }
+
+// An event does not drift: an article close to the centroid but far from the
+// event's first article starts an event of its own.
+func TestNoDrift(t *testing.T) {
+	r := newRig(t)
+	a := r.art("a", []float32{1, 0}, "one.example.org", "FR", "fr", t0)
+	b := r.art("b", []float32{0.85, 0.5268}, "two.example.org", "GB", "en", t0)
+	c := r.art("c", []float32{0.7071, 0.7071}, "three.example.org", "US", "en", t0)
+	r.add(t, a, b)
+	r.add(t, c)
+	if r.eventOf(t, "a") != r.eventOf(t, "b") {
+		t.Fatal("a and b should share an event")
+	}
+	if r.eventOf(t, "c") == r.eventOf(t, "a") {
+		t.Fatal("c drifted into a's event")
+	}
+}

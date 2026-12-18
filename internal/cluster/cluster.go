@@ -90,6 +90,7 @@ type Clusterer struct {
 type state struct {
 	ev        model.Event
 	sum       []float64 // sum of member vectors: centroid before normalising
+	seed      []float32 // the first member's vector (the centroid after a reload): keeps the event from drifting
 	sources   map[string]bool
 	countries map[string]bool
 	langs     map[string]bool
@@ -138,6 +139,7 @@ func (c *Clusterer) Load(ctx context.Context) error {
 		for i, x := range ev.Centroid {
 			s.sum[i] = float64(x) * n
 		}
+		s.seed = slices.Clone(ev.Centroid)
 		for _, a := range arts {
 			s.note(a, now, c.opts.Window)
 		}
@@ -350,6 +352,12 @@ func (c *Clusterer) nearest(v []float32, now time.Time) *state {
 			continue
 		}
 		if sim := embed.Cosine(v, s.ev.Centroid); sim >= bestSim {
+			// The centroid of many loosely related articles drifts towards a
+			// generic vector close to everything in a language; the seed does
+			// not, so an article must also stay close to it.
+			if s.seed != nil && embed.Cosine(v, s.seed) < c.opts.Threshold-seedSlack {
+				continue
+			}
 			if best == nil || sim > bestSim || s.ev.ID < best.ev.ID {
 				best, bestSim = s, sim
 			}
@@ -358,10 +366,15 @@ func (c *Clusterer) nearest(v []float32, now time.Time) *state {
 	return best
 }
 
+// seedSlack is how much less similar to an event's seed than to its centroid
+// an article may be.
+const seedSlack = 0.05
+
 // join adds an article and its vector to the event.
 func (s *state) join(a model.Article, v []float32, now time.Time, window time.Duration) {
 	if len(s.sum) != len(v) { // first article, or a model change
 		s.sum = make([]float64, len(v))
+		s.seed = v
 	}
 	for i, x := range v {
 		s.sum[i] += float64(x)
