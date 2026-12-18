@@ -32,6 +32,11 @@ func newClient(hc *http.Client, version string) *client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
+	if hc.CheckRedirect == nil {
+		c := *hc
+		c.CheckRedirect = checkRedirect
+		hc = &c
+	}
 	if version == "" {
 		version = "dev"
 	}

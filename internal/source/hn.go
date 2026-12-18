@@ -89,7 +89,8 @@ func (h *HN) Fetch(ctx context.Context) ([]model.Article, error) {
 			continue
 		}
 		h.seen[id] = now
-		if it.Type != "story" || it.Dead || it.Deleted || it.Title == "" {
+		it.Title = cleanTitle(it.Title)
+		if it.Type != "story" || it.Dead || it.Deleted || it.Title == "" || len(it.URL) > maxURL {
 			continue
 		}
 		url := it.URL

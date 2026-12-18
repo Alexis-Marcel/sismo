@@ -179,12 +179,45 @@ func parseGKGZip(zipped []byte, translated bool, now time.Time) ([]model.Article
 	if len(zr.File) == 0 {
 		return nil, errors.New("empty zip")
 	}
-	rc, err := zr.File[0].Open()
+	f := zr.File[0]
+	if f.UncompressedSize64 > uint64(gkgMaxCSV) {
+		return nil, fmt.Errorf("%s: %d bytes unzipped, more than %d", f.Name, f.UncompressedSize64, gkgMaxCSV)
+	}
+	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return parseGKG(rc, translated, now)
+	// The header may lie: count what is really inflated.
+	return parseGKG(&capReader{r: rc, left: gkgMaxCSV}, translated, now)
+}
+
+// gkgMaxCSV caps the unzipped CSV of one GKG file (a real one weighs tens of
+// MB): a zip bomb stops there. A variable for tests.
+var gkgMaxCSV int64 = 512 << 20
+
+// errTooBig is returned by a capReader past its cap.
+var errTooBig = errors.New("content too big")
+
+// capReader reads r and fails once more than left bytes came out of it.
+type capReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.left < 0 {
+		return 0, errTooBig
+	}
+	if int64(len(p)) > c.left+1 {
+		p = p[:c.left+1]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if c.left < 0 {
+		return n, errTooBig
+	}
+	return n, err
 }
 
 // parseGKG reads GKG rows and returns one article per row that has a title.
@@ -213,8 +246,8 @@ func gkgArticle(cols []string, translated bool, now time.Time) (model.Article, b
 		dom = domain(url)
 	}
 	title := between(cols[gkgExtras], "<PAGE_TITLE>", "</PAGE_TITLE>")
-	title = stripOutlet(strings.TrimSpace(spaceRe.ReplaceAllString(html.UnescapeString(title), " ")), dom)
-	if title == "" {
+	title = cleanTitle(stripOutlet(strings.TrimSpace(spaceRe.ReplaceAllString(html.UnescapeString(title), " ")), dom))
+	if title == "" || len(url) > maxURL {
 		return model.Article{}, false
 	}
 	published, err := time.Parse("20060102150405", cols[gkgDate])

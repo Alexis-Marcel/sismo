@@ -193,3 +193,12 @@ func TestRank(t *testing.T) {
 		t.Fatalf("live: %v ... %s", keys(ps[:3]), ps[len(ps)-1].Key)
 	}
 }
+
+func TestCleanTitle(t *testing.T) {
+	if got := cleanTitle("LIVE\n\x00 news"); got != "LIVE news" {
+		t.Errorf("cleanTitle = %q", got)
+	}
+	if got := []rune(cleanTitle(strings.Repeat("é", 1000))); len(got) != titleLen+1 {
+		t.Errorf("kept %d runes", len(got))
+	}
+}
