@@ -23,7 +23,13 @@ func TestBuildLive(t *testing.T) {
 	}
 	defer st.Close()
 	emb := embed.NewHTTP(os.Getenv("SISMO_EMBED_URL"), os.Getenv("SISMO_EMBED_MODEL"), "", &http.Client{Timeout: time.Minute})
-	b, err := Build(context.Background(), st, emb, Params{Country: "FR", Neighbors: true, Interests: []string{"mécanique", "maths", "Formula 1", "tech", "voitures"}, Since: 7 * 24 * time.Hour})
+	b, err := Build(context.Background(), st, emb, Params{Country: "FR", Neighbors: true, Interests: []string{
+		"Formula 1|F1|Formule 1|Formel 1|Fórmula 1|Grand Prix|Verstappen|Hamilton|FIA",
+		"mécanique|moteur|engine|automobile|industrie",
+		"maths|mathématiques|mathematics|theorem|théorème|mathematician|Mathematik",
+		"écologie|climat|climate|environnement|environment|biodiversité|biodiversity|Klimawandel|cambio climático|COP",
+		"IA|intelligence artificielle|AI|artificial intelligence|KI|OpenAI|Anthropic|ChatGPT|LLM",
+	}, Since: 7 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

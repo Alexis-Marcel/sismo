@@ -19,7 +19,7 @@ type briefIn struct {
 	Profile   string   `json:"profile,omitempty" jsonschema:"a saved profile's name (world_profile): it fills what is not given here"`
 	Country   string   `json:"country,omitempty" jsonschema:"the person's country (ISO alpha-2, e.g. FR): the stories that matter there, even small worldwide"`
 	Neighbors bool     `json:"neighbors,omitempty" jsonschema:"add a section for the neighbouring countries"`
-	Interests []string `json:"interests,omitempty" jsonschema:"the person's interests, free text in any language: 'tech', 'écologie', 'Formula 1'"`
+	Interests []string `json:"interests,omitempty" jsonschema:"the person's interests, each expanded by you into aliases split by '|' (fr, en, de, es…, proper names, key terms): 'Formula 1|F1|Formule 1|Grand Prix|Verstappen'; the first is the title"`
 	Since     string   `json:"since,omitempty" jsonschema:"seen in the last: 6h, 3d; default 24h"`
 	Per       int      `json:"per,omitempty" jsonschema:"stories per section, default 5, at most 15"`
 }
@@ -51,7 +51,7 @@ type profileIn struct {
 	Name      string   `json:"name,omitempty" jsonschema:"the profile's name (get, set, delete)"`
 	Country   string   `json:"country,omitempty" jsonschema:"set: the person's country (ISO alpha-2)"`
 	Neighbors *bool    `json:"neighbors,omitempty" jsonschema:"set: add the neighbouring countries' section"`
-	Interests []string `json:"interests,omitempty" jsonschema:"set: the whole new list of interests (free text, any language); to add one, send the old list plus it"`
+	Interests []string `json:"interests,omitempty" jsonschema:"set: the whole new list of interests, stored as given (aliases split by '|', as world_brief takes them); to add one, send the old list plus it"`
 	Since     string   `json:"since,omitempty" jsonschema:"set: the briefing's window, 6h, 3d"`
 	Per       int      `json:"per,omitempty" jsonschema:"set: stories per section"`
 }
@@ -84,7 +84,7 @@ func (s *Server) addBrief() {
 		"The briefing for one person: pass their country and interests (the caller keeps the person's preferences), "+
 			"or the name of a profile saved with world_profile. Sections: world (the top stories), country (what matters "+
 			"in their country, ranked by its own outlets, even small worldwide), neighbors (the countries around), then one "+
-			"per interest (free text in any language: a topic such as tech or climat, or any subject such as 'Formula 1'). "+
+			"per interest, matched on its aliases in articles' titles, then its topic, then meaning. "+
 			"A story shows in one section only; each says why it is there.",
 		func(ctx context.Context, in briefIn) (briefOut, error) {
 			p := brief.Params{Profile: strings.TrimSpace(in.Profile), Country: country(in.Country), Neighbors: in.Neighbors,
