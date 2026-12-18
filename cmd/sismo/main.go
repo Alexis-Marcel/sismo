@@ -87,7 +87,7 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 			return errors.New("-once and -serve-only: choose one")
 		}
 		log.Printf("sismo %s: serving %s as it is, no source read", version, cfg.DB)
-		return serve(ctx, transport, addr, mcpserver.New(mcpserver.Options{Store: st, Version: version}))
+		return serve(ctx, transport, addr, mcpserver.New(mcpserver.Options{Store: st, Version: version}), st, cfg.DB)
 	}
 	if cfg.EmbedURL == "" {
 		log.Printf("warning: no SISMO_EMBED_URL, the hash embedder only groups near-identical headlines in one language")
@@ -125,11 +125,11 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 	ran := make(chan struct{})
 	go func() { eng.Run(ctx); close(ran) }()
 	defer func() { cancel(); <-ran }() // the engine stops before the store closes
-	return serve(ctx, transport, addr, srv)
+	return serve(ctx, transport, addr, srv, st, cfg.DB)
 }
 
 // serve runs the MCP server on the transport until ctx ends.
-func serve(ctx context.Context, transport, addr string, srv *mcpserver.Server) error {
+func serve(ctx context.Context, transport, addr string, srv *mcpserver.Server, st model.Store, db string) error {
 	switch transport {
 	case "stdio":
 		if err := srv.MCP().Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
@@ -144,7 +144,7 @@ func serve(ctx context.Context, transport, addr string, srv *mcpserver.Server) e
 		if token == "" {
 			log.Printf("warning: no MCP_TOKEN, anyone who reaches %s can use sismo", addr)
 		}
-		act, err := web.OpenActivity(cfg.DB)
+		act, err := web.OpenActivity(db)
 		if err != nil {
 			return err
 		}
