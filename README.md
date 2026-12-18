@@ -44,7 +44,8 @@ RSS, HN, arXiv  dedupe       model (Ollama   clustering     countries,    told t
 ```
 
 1. **Sources** fetch on their own interval: the GDELT GKG every 15 minutes (the world's press,
-   every country), the RSS/Atom feeds you choose, Hacker News and arXiv.
+   every country), the RSS/Atom feeds you choose, Hacker News, arXiv and Wikipedia's
+   « Current events » every 30 minutes (each item an editor wrote, with the article it cites).
 2. **The store** (SQLite, one file) keeps each article once: same URL, or same outlet and same
    title.
 3. **Embeddings**: each new title becomes a vector of a multilingual model, so « Séisme au
@@ -283,6 +284,8 @@ the tools always link to the original article. Each source keeps its own terms:
   replaces it. Do not republish the full text of an outlet's articles.
 - **Hacker News** (the official Firebase API) and **arXiv** (its RSS; "Thank you to arXiv for use
   of its open access interoperability"): titles and links only.
+- **Wikipedia « Portal:Current events »** (the MediaWiki API, today and yesterday): each item's
+  sentence (CC BY-SA 4.0, by Wikipedia's editors) and the link of the article it cites.
 - **YouTube**: the live channels are shown with YouTube's own embedded player
   (`youtube-nocookie.com`), under YouTube's terms; sismo stores no video.
 

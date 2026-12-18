@@ -45,7 +45,7 @@ func buildOptions(defaultBase string, opts []Option) options {
 }
 
 // Defaults returns every source, ready to use: GDELT, the default RSS feeds,
-// Hacker News and arXiv.
+// Hacker News, arXiv and Wikipedia's current events.
 func Defaults(version string) []model.Source {
 	v := WithVersion(version)
 	return []model.Source{
@@ -53,5 +53,6 @@ func Defaults(version string) []model.Source {
 		NewRSS(DefaultFeeds(), v),
 		NewHN(v),
 		NewArxiv(v),
+		NewWiki(v),
 	}
 }
