@@ -85,19 +85,84 @@ func (s *Server) Risen(events []model.Event) {
 	}
 }
 
-// events lists events, each with a few headlines.
-func (s *Server) events(ctx context.Context, q model.EventQuery) ([]eventOut, error) {
+// briefs lists events in their short shape.
+func (s *Server) briefs(ctx context.Context, q model.EventQuery) ([]eventBrief, error) {
+	evs, err := s.st.Events(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	out := make([]eventBrief, 0, len(evs))
+	for _, e := range evs {
+		_, arts, err := s.st.Event(ctx, e.ID)
+		if err != nil {
+			arts = nil
+		}
+		out = append(out, briefOf(e, arts, now))
+	}
+	return out, nil
+}
+
+// eventsDetail lists events in their full shape, each with a few headlines.
+func (s *Server) eventsDetail(ctx context.Context, q model.EventQuery) ([]eventOut, error) {
 	evs, err := s.st.Events(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]eventOut, 0, len(evs))
 	for _, e := range evs {
-		eo := eventOf(e)
-		if _, arts, err := s.st.Event(ctx, e.ID); err == nil {
-			eo.Headlines = sample(arts, 3)
+		_, arts, err := s.st.Event(ctx, e.ID)
+		if err != nil {
+			arts = nil
 		}
+		eo := s.detailOf(e, arts)
+		eo.Headlines = sample(arts, 3)
 		out = append(out, eo)
+	}
+	return out, nil
+}
+
+// detailOf is an event in full, its growth from its articles.
+func (s *Server) detailOf(e model.Event, arts []model.Article) eventOut {
+	eo := eventOf(e)
+	eo.Growth = growth(arts, s.now())
+	return eo
+}
+
+// The store's optional queries, beyond model.Store.
+type (
+	eventCounter interface {
+		CountEvents(ctx context.Context, since time.Time) (int, error)
+	}
+	eventsByIDer interface {
+		EventsByID(ctx context.Context, ids []int64) ([]model.Event, error)
+	}
+)
+
+// countEvents counts the events seen since then; without the store's count,
+// at most 500.
+func (s *Server) countEvents(ctx context.Context, since time.Time) (int, error) {
+	if c, ok := s.st.(eventCounter); ok {
+		return c.CountEvents(ctx, since)
+	}
+	evs, err := s.st.Events(ctx, model.EventQuery{Since: since, Limit: 500})
+	return len(evs), err
+}
+
+// eventsByID returns these events, without their articles when the store can.
+func (s *Server) eventsByID(ctx context.Context, ids []int64) (map[int64]model.Event, error) {
+	out := make(map[int64]model.Event, len(ids))
+	if b, ok := s.st.(eventsByIDer); ok {
+		evs, err := b.EventsByID(ctx, ids)
+		for _, e := range evs {
+			out[e.ID] = e
+		}
+		return out, err
+	}
+	for _, id := range ids {
+		if e, _, err := s.st.Event(ctx, id); err == nil {
+			out[id] = e
+		}
 	}
 	return out, nil
 }
@@ -105,10 +170,10 @@ func (s *Server) events(ctx context.Context, q model.EventQuery) ([]eventOut, er
 // --- Resources ---
 
 type risingDoc struct {
-	Updated   string     `json:"updated"`
-	LastRisen string     `json:"last_risen,omitempty"`
-	JustRose  []int64    `json:"just_rose,omitempty"`
-	Events    []eventOut `json:"events"`
+	Updated   string       `json:"updated"`
+	LastRisen string       `json:"last_risen,omitempty"`
+	JustRose  []int64      `json:"just_rose,omitempty"`
+	Events    []eventBrief `json:"events"`
 }
 
 func (s *Server) addResources() {
@@ -117,7 +182,7 @@ func (s *Server) addResources() {
 			"Subscribe to it to hear each time a story starts to rise; just_rose lists the ids that rose last."},
 		func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			now := s.now()
-			evs, err := s.events(ctx, model.EventQuery{Since: now.Add(-6 * time.Hour), Rising: true, Limit: 30})
+			evs, err := s.briefs(ctx, model.EventQuery{Since: now.Add(-6 * time.Hour), Rising: true, Limit: 30})
 			if err != nil {
 				return nil, err
 			}
@@ -130,7 +195,7 @@ func (s *Server) addResources() {
 		Description: "The 30 most important stories of the last 24 hours, same shape as world_events."},
 		func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			now := s.now()
-			evs, err := s.events(ctx, model.EventQuery{Since: now.Add(-24 * time.Hour), Limit: 30})
+			evs, err := s.briefs(ctx, model.EventQuery{Since: now.Add(-24 * time.Hour), Limit: 30})
 			if err != nil {
 				return nil, err
 			}
@@ -146,12 +211,14 @@ func jsonResource(uri string, v any) (*mcp.ReadResourceResult, error) {
 	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "application/json", Text: string(raw)}}}, nil
 }
 
-// tool adds a read-only tool and logs each call.
+// tool adds a read-only tool and logs each call. Its output goes out as
+// structured content and as JSON text, without an output schema: the
+// description says what comes back, and tools/list stays small.
 func tool[In, Out any](s *Server, name, title, desc string, fn func(context.Context, In) (Out, error)) {
 	no := false
 	ann := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &no}
 	mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Title: title, Description: desc, Annotations: ann},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			start := time.Now()
 			out, err := fn(ctx, in)
 			if err != nil {
