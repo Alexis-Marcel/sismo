@@ -12,6 +12,7 @@ import (
 
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -49,7 +50,7 @@ func cmpOr(a, b int) int {
 func (s *fakeStore) Event(_ context.Context, id int64) (model.Event, []model.Article, error) {
 	i := slices.IndexFunc(s.events, func(e model.Event) bool { return e.ID == id })
 	if i < 0 {
-		return model.Event{}, nil, fmt.Errorf("no event %d", id)
+		return model.Event{}, nil, fmt.Errorf("event %d: %w", id, store.ErrNotFound)
 	}
 	var arts []model.Article
 	for _, a := range s.articles {
@@ -274,7 +275,7 @@ func TestWorldEvent(t *testing.T) {
 	if out.Countries[1].Country != "DE" || out.Countries[3].Country != "??" {
 		t.Fatalf("groups %+v", out.Countries)
 	}
-	if e := c.call("world_event", map[string]any{"id": 42}, &out); !strings.Contains(e, "no event") {
+	if e := c.call("world_event", map[string]any{"id": 42}, &out); !strings.Contains(e, "no event 42 (it may have been pruned)") {
 		t.Fatalf("missing event: %q", e)
 	}
 }

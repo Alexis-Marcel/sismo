@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"log"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -23,20 +23,20 @@ var (
 		}
 		return s, nil
 	}
-	newSources = func(cfg Config) []model.Source {
+	newSources = func(cfg Config) ([]model.Source, error) {
 		if cfg.FeedsFile == "" {
-			return source.Defaults(cfg.Version)
+			return source.Defaults(cfg.Version), nil
 		}
 		b, err := os.ReadFile(cfg.FeedsFile)
 		if err != nil {
-			log.Fatalf("feeds: %v", err)
+			return nil, fmt.Errorf("SISMO_FEEDS_FILE: %w", err)
 		}
 		var feeds []source.Feed
 		if err := json.Unmarshal(b, &feeds); err != nil {
-			log.Fatalf("feeds %s: %v", cfg.FeedsFile, err)
+			return nil, fmt.Errorf("SISMO_FEEDS_FILE %s: %w", cfg.FeedsFile, err)
 		}
 		v := source.WithVersion(cfg.Version)
-		return []model.Source{source.NewGDELT(v), source.NewRSS(feeds, v), source.NewHN(v), source.NewArxiv(v)}
+		return []model.Source{source.NewGDELT(v), source.NewRSS(feeds, v), source.NewHN(v), source.NewArxiv(v)}, nil
 	}
 	newEmbedder = func(cfg Config) model.Embedder {
 		if cfg.EmbedURL == "" {

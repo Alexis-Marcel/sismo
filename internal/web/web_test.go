@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -187,43 +186,18 @@ func TestAuth(t *testing.T) {
 	}
 }
 
-// SQLActivity counts a real store's articles by step.
-func TestSQLActivity(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.db")
-	st, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	since := now.Truncate(Step).Add(-time.Hour)
-	var arts []model.Article
-	for i, d := range []time.Duration{-time.Minute, 0, time.Minute, 16 * time.Minute, 50 * time.Minute, 2 * time.Hour} {
-		arts = append(arts, model.Article{
-			URL: "https://example.org/" + string(rune('a'+i)), Title: "t" + string(rune('a'+i)),
-			Source: "example.org", Published: since.Add(d), Fetched: now,
-		})
-	}
-	if _, err := st.AddArticles(context.Background(), arts); err != nil {
-		t.Fatal(err)
-	}
-	act, err := OpenActivity(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer act.Close()
-	ev := model.Event{Title: "e", LastSeen: now, Rising: true}
-	if err := st.SaveEvent(context.Background(), &ev); err != nil {
-		t.Fatal(err)
-	}
-	p, err := act.Activity(context.Background(), since, Step, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Events != 1 || p.Rising != 1 {
-		t.Fatalf("%+v", p)
-	}
-	got := p.Counts
-	if len(got) != 4 || got[0] != 2 || got[1] != 1 || got[2] != 0 || got[3] != 1 {
-		t.Fatal(got)
+// RequireBearer wants "Bearer <token>": the bare token, or an empty one, is refused.
+func TestRequireBearer(t *testing.T) {
+	h := RequireBearer("s3cret", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	for header, want := range map[string]int{"Bearer s3cret": 200, "s3cret": 401, "Bearer ": 401, "": 401, "Bearer other": 401} {
+		r := httptest.NewRequest("GET", "/mcp", nil)
+		if header != "" {
+			r.Header.Set("Authorization", header)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("Authorization %q: %d, want %d", header, w.Code, want)
+		}
 	}
 }

@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -25,16 +23,22 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/mcpserver"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/news"
 	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var version = "dev"
 
-// Config is what the parts are made from: flags and environment.
+// Config is what sismo runs with: flags and environment.
 type Config struct {
 	Version     string
 	DB          string        // SQLite file
+	Transport   string        // "stdio" or "http"
+	Addr        string        // listen address for http
+	Token       string        // bearer token for http; empty: open to all who reach it
+	Once        bool          // fetch every source once, print the top stories and exit
+	ServeOnly   bool          // serve the database as it is: no source read, no embedder
 	EmbedURL    string        // OpenAI-compatible base URL; empty: the hash embedder
 	EmbedModel  string        // e.g. bge-m3
 	EmbedKey    string        // API key, may be empty
@@ -42,7 +46,6 @@ type Config struct {
 	Sources     []string      // the sources to run; empty: all
 	FeedsFile   string        // JSON list of feeds replacing the default ones
 	Retention   time.Duration // how long news is kept
-	ServeOnly   bool          // serve the database as it is: no source read, no embedder
 }
 
 // Clusterer groups articles into events; Load reads the active events back
@@ -61,19 +64,25 @@ func main() {
 	flag.Parse()
 	log.SetOutput(os.Stderr)
 
-	cfg, err := configFromEnv(*db)
+	cfg, err := configFromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg.ServeOnly = *serveOnly
+	cfg.DB, cfg.Transport, cfg.Addr, cfg.Once, cfg.ServeOnly = *db, *transport, *addr, *once, *serveOnly
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, *transport, *addr, *once, os.Stdout); err != nil {
+	if err := run(ctx, cfg, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, cfg Config, transport, addr string, once bool, stdout io.Writer) error {
+// run opens the store, then either serves it as it is (ServeOnly), reads the
+// sources once and prints the top stories (Once), or runs the engine and
+// serves MCP until ctx ends.
+func run(ctx context.Context, cfg Config, stdout io.Writer) error {
+	if cfg.Once && cfg.ServeOnly {
+		return errors.New("-once and -serve-only: choose one")
+	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DB), 0o755); err != nil {
 		return err
 	}
@@ -82,36 +91,16 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 		return fmt.Errorf("store %s: %w", cfg.DB, err)
 	}
 	defer st.Close()
+
 	if cfg.ServeOnly {
-		if once {
-			return errors.New("-once and -serve-only: choose one")
-		}
-		log.Printf("sismo %s: serving %s as it is, no source read", version, cfg.DB)
-		return serve(ctx, transport, addr, mcpserver.New(mcpserver.Options{Store: st, Version: version}), st, cfg.DB)
+		log.Printf("sismo %s: serving %s as it is, no source read", cfg.Version, cfg.DB)
+		return serve(ctx, cfg, mcpserver.New(mcpserver.Options{Store: st, Version: cfg.Version}), st)
 	}
-	if cfg.EmbedURL == "" {
-		log.Printf("warning: no SISMO_EMBED_URL, the hash embedder only groups near-identical headlines in one language")
-	}
-	emb := newEmbedder(cfg)
-	srcs, err := pickSources(newSources(cfg), cfg.Sources)
+	eng, srv, err := build(ctx, cfg, st)
 	if err != nil {
 		return err
 	}
-	cl := newClusterer(st, emb)
-	if err := cl.Load(ctx); err != nil {
-		return fmt.Errorf("load events: %w", err)
-	}
-
-	var eng *engine.Engine
-	srv := mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: version})
-	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: cl, OnRisen: srv.Risen, Retention: cfg.Retention})
-	names := make([]string, len(srcs))
-	for i, s := range srcs {
-		names[i] = s.Name()
-	}
-	log.Printf("sismo %s: sources %s, embedder %s, db %s, retention %s", version, strings.Join(names, ","), emb.Name(), cfg.DB, cfg.Retention)
-
-	if once {
+	if cfg.Once {
 		eng.Once(ctx)
 		evs, err := st.Events(ctx, model.EventQuery{Since: time.Now().Add(-24 * time.Hour), Limit: 20})
 		if err != nil {
@@ -120,62 +109,85 @@ func run(ctx context.Context, cfg Config, transport, addr string, once bool, std
 		printTop(stdout, evs)
 		return nil
 	}
-
 	ctx, cancel := context.WithCancel(ctx)
 	ran := make(chan struct{})
 	go func() { eng.Run(ctx); close(ran) }()
 	defer func() { cancel(); <-ran }() // the engine stops before the store closes
-	return serve(ctx, transport, addr, srv, st, cfg.DB)
+	return serve(ctx, cfg, srv, st)
 }
 
-// serve runs the MCP server on the transport until ctx ends.
-func serve(ctx context.Context, transport, addr string, srv *mcpserver.Server, st model.Store, db string) error {
-	switch transport {
+// build makes the engine (sources, embedder, clusterer with its events
+// loaded) and the MCP server it tells when stories rise.
+func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mcpserver.Server, error) {
+	all, err := newSources(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	srcs, err := pickSources(all, cfg.Sources)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.EmbedURL == "" {
+		log.Printf("warning: no SISMO_EMBED_URL, the hash embedder only groups near-identical headlines in one language")
+	}
+	emb := newEmbedder(cfg)
+	cl := newClusterer(st, emb)
+	if err := cl.Load(ctx); err != nil {
+		return nil, nil, fmt.Errorf("load events: %w", err)
+	}
+	var eng *engine.Engine
+	srv := mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: cfg.Version})
+	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: cl, OnRisen: srv.Risen, Retention: cfg.Retention})
+	names := make([]string, len(srcs))
+	for i, s := range srcs {
+		names[i] = s.Name()
+	}
+	log.Printf("sismo %s: sources %s, embedder %s, db %s, retention %s", cfg.Version, strings.Join(names, ","), emb.Name(), cfg.DB, cfg.Retention)
+	return eng, srv, nil
+}
+
+// serve runs the MCP server on the transport until ctx ends; over http, the
+// page comes along.
+func serve(ctx context.Context, cfg Config, srv *mcpserver.Server, st model.Store) error {
+	switch cfg.Transport {
 	case "stdio":
 		if err := srv.MCP().Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 			return err
 		}
 		return nil
 	case "http":
-		token, err := secret("MCP_TOKEN")
-		if err != nil {
-			return err
+		if cfg.Token == "" {
+			log.Printf("warning: no MCP_TOKEN, anyone who reaches %s can use sismo", cfg.Addr)
 		}
-		if token == "" {
-			log.Printf("warning: no MCP_TOKEN, anyone who reaches %s can use sismo", addr)
-		}
-		act, err := web.OpenActivity(db)
-		if err != nil {
-			return err
-		}
-		defer act.Close()
-		ui := web.Handler(web.Options{Store: st, Activity: act, Token: token})
-		log.Printf("sismo on http %s/mcp, its page on %s/", addr, addr)
-		return serveHTTP(ctx, addr, token, srv.MCP(), ui)
+		act, _ := st.(web.Activity) // nil when the store cannot count: the strip stays empty
+		ui := web.Handler(web.Options{Store: st, Activity: act, Token: cfg.Token})
+		log.Printf("sismo on http %s/mcp, its page on %s/", cfg.Addr, cfg.Addr)
+		return serveHTTP(ctx, cfg.Addr, handler(cfg.Token, srv.MCP(), ui))
 	default:
-		return fmt.Errorf("unknown transport %q: stdio or http", transport)
+		return fmt.Errorf("unknown transport %q: stdio or http", cfg.Transport)
 	}
 }
 
 // configFromEnv reads the configuration from the environment.
-func configFromEnv(db string) (Config, error) {
+func configFromEnv() (Config, error) {
 	cfg := Config{
-		Version: version, DB: db,
+		Version:  version,
 		EmbedURL: os.Getenv("SISMO_EMBED_URL"), EmbedModel: os.Getenv("SISMO_EMBED_MODEL"),
 		EmbedPrefix: os.Getenv("SISMO_EMBED_PREFIX"), FeedsFile: os.Getenv("SISMO_FEEDS_FILE"),
 	}
-	key, err := secret("SISMO_EMBED_KEY")
-	if err != nil {
+	var err error
+	if cfg.EmbedKey, err = secret("SISMO_EMBED_KEY"); err != nil {
 		return cfg, err
 	}
-	cfg.EmbedKey = key
+	if cfg.Token, err = secret("MCP_TOKEN"); err != nil {
+		return cfg, err
+	}
 	for s := range strings.SplitSeq(os.Getenv("SISMO_SOURCES"), ",") {
 		if s = strings.ToLower(strings.TrimSpace(s)); s != "" {
 			cfg.Sources = append(cfg.Sources, s)
 		}
 	}
-	cfg.Retention, err = days(env("SISMO_RETENTION", "14d"))
-	if err != nil {
+	if cfg.Retention, err = news.ParseDuration(env("SISMO_RETENTION", "14d")); err != nil {
 		return cfg, fmt.Errorf("SISMO_RETENTION: %w", err)
 	}
 	return cfg, nil
@@ -233,19 +245,6 @@ func short(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// days reads a number of days ("14d") or a Go duration ("72h").
-func days(s string) (time.Duration, error) {
-	s = strings.TrimSpace(s)
-	if d, ok := strings.CutSuffix(s, "d"); ok {
-		if n, err := strconv.ParseFloat(d, 64); err == nil && n > 0 {
-			return time.Duration(n * 24 * float64(time.Hour)), nil
-		}
-	} else if d, err := time.ParseDuration(s); err == nil && d > 0 {
-		return d, nil
-	}
-	return 0, fmt.Errorf("%q: give days (14d) or a duration (72h)", s)
-}
-
 // secret reads NAME, or the file NAME_FILE names.
 func secret(name string) (string, error) {
 	if f := os.Getenv(name + "_FILE"); f != "" {
@@ -255,16 +254,22 @@ func secret(name string) (string, error) {
 	return os.Getenv(name), nil
 }
 
-func serveHTTP(ctx context.Context, addr, token string, server *mcp.Server, ui http.Handler) error {
-	srv := &http.Server{Addr: addr, Handler: handler(token, server, ui), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(sctx)
-	}()
-	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+// serveHTTP serves h on addr until ctx ends, then waits (5 seconds at most)
+// for the requests in flight, so that the store outlives them.
+func serveHTTP(ctx context.Context, addr string, h http.Handler) error {
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	select {
+	case err := <-failed:
 		return err
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		log.Printf("http shutdown: %v", err) // long-lived streams: cut them
+		srv.Close()
 	}
 	return nil
 }
@@ -274,7 +279,7 @@ func serveHTTP(ctx context.Context, addr, token string, server *mcp.Server, ui h
 // GET /healthz without the token; the page (ui, may be nil) takes the rest.
 func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", auth(token, mcp.NewStreamableHTTPHandler(
+	mux.Handle("/mcp", web.RequireBearer(token, mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},
 	)))
@@ -283,21 +288,6 @@ func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
 		mux.Handle("/", ui)
 	}
 	return mux
-}
-
-// auth requires the bearer token when one is set.
-func auth(token string, next http.Handler) http.Handler {
-	if token == "" {
-		return next
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // envBool reads a yes/no variable: 1, true, yes or on mean yes.

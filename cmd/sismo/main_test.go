@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -73,12 +74,12 @@ func wireFakes(t *testing.T) *fakeStore {
 	saved := []any{openStore, newSources, newEmbedder, newClusterer}
 	t.Cleanup(func() {
 		openStore = saved[0].(func(string) (model.Store, error))
-		newSources = saved[1].(func(Config) []model.Source)
+		newSources = saved[1].(func(Config) ([]model.Source, error))
 		newEmbedder = saved[2].(func(Config) model.Embedder)
 		newClusterer = saved[3].(func(model.Store, model.Embedder) Clusterer)
 	})
 	openStore = func(string) (model.Store, error) { return st, nil }
-	newSources = func(Config) []model.Source { return []model.Source{fakeSource{"rss"}, fakeSource{"hn"}} }
+	newSources = func(Config) ([]model.Source, error) { return []model.Source{fakeSource{"rss"}, fakeSource{"hn"}}, nil }
 	newEmbedder = func(Config) model.Embedder { return fakeEmbedder{} }
 	newClusterer = func(model.Store, model.Embedder) Clusterer { return fakeClusterer{st} }
 	return st
@@ -87,9 +88,9 @@ func wireFakes(t *testing.T) *fakeStore {
 // -once fetches the sources chosen, prints the top stories and closes the store.
 func TestOnce(t *testing.T) {
 	st := wireFakes(t)
-	cfg := Config{DB: filepath.Join(t.TempDir(), "data", "sismo.db"), Sources: []string{"hn"}, Retention: time.Hour}
+	cfg := Config{DB: filepath.Join(t.TempDir(), "data", "sismo.db"), Transport: "stdio", Once: true, Sources: []string{"hn"}, Retention: time.Hour}
 	var out bytes.Buffer
-	if err := run(context.Background(), cfg, "stdio", "", true, &out); err != nil {
+	if err := run(context.Background(), cfg, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "↑ Summit in Geneva") || !strings.Contains(out.String(), "SCORE") || strings.Count(out.String(), "\n") != 2 {
@@ -102,7 +103,7 @@ func TestOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Sources = []string{"gdelt"}
-	if err := run(context.Background(), cfg, "stdio", "", true, &out); err == nil || !strings.Contains(err.Error(), "rss, hn") {
+	if err := run(context.Background(), cfg, &out); err == nil || !strings.Contains(err.Error(), "rss, hn") {
 		t.Fatalf("unknown source: %v", err)
 	}
 }
@@ -114,19 +115,62 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("SISMO_EMBED_KEY_FILE", key)
 	t.Setenv("SISMO_SOURCES", " RSS, gdelt ,")
 	t.Setenv("SISMO_RETENTION", "7d")
-	cfg, err := configFromEnv("x.db")
+	t.Setenv("MCP_TOKEN", "tok")
+	cfg, err := configFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.EmbedKey != "secret" || strings.Join(cfg.Sources, ",") != "rss,gdelt" || cfg.Retention != 7*24*time.Hour || cfg.DB != "x.db" {
+	if cfg.EmbedKey != "secret" || strings.Join(cfg.Sources, ",") != "rss,gdelt" || cfg.Retention != 7*24*time.Hour || cfg.Token != "tok" {
 		t.Fatalf("%+v", cfg)
 	}
 	t.Setenv("SISMO_RETENTION", "forever")
-	if _, err := configFromEnv("x.db"); err == nil {
+	if _, err := configFromEnv(); err == nil {
 		t.Fatal("bad retention accepted")
 	}
-	if d, err := days("36h"); err != nil || d != 36*time.Hour {
-		t.Fatal(d, err)
+}
+
+// serveHTTP returns only once the requests in flight are answered: the store
+// closes after it, so it must outlive them.
+func TestServeHTTPWaitsForRequests(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	in, release, answered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(in)
+		<-release
+		close(answered)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveHTTP(ctx, addr, h) }()
+	go func() {
+		for {
+			if res, err := http.Get("http://" + addr + "/"); err == nil {
+				res.Body.Close()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	<-in
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("returned with a request in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-answered:
+	default:
+		t.Fatal("returned before the handler ended")
 	}
 }
 
@@ -189,19 +233,20 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // -serve-only serves the database as it is: no source, embedder or clusterer.
 func TestServeOnly(t *testing.T) {
 	st := wireFakes(t)
-	newSources = func(Config) []model.Source { t.Error("sources made"); return nil }
+	newSources = func(Config) ([]model.Source, error) { t.Error("sources made"); return nil, nil }
 	newEmbedder = func(Config) model.Embedder { t.Error("embedder made"); return fakeEmbedder{} }
 	newClusterer = func(model.Store, model.Embedder) Clusterer { t.Error("clusterer made"); return fakeClusterer{st} }
-	cfg := Config{DB: filepath.Join(t.TempDir(), "sismo.db"), ServeOnly: true}
+	cfg := Config{DB: filepath.Join(t.TempDir(), "sismo.db"), Transport: "http", Addr: "127.0.0.1:0", ServeOnly: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if err := run(ctx, cfg, "http", "127.0.0.1:0", false, io.Discard); err != nil {
+	if err := run(ctx, cfg, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !st.closed {
 		t.Fatal("store left open")
 	}
-	if err := run(context.Background(), cfg, "http", "127.0.0.1:0", true, io.Discard); err == nil {
+	cfg.Once = true
+	if err := run(context.Background(), cfg, io.Discard); err == nil {
 		t.Fatal("-once with -serve-only accepted")
 	}
 	t.Setenv("SISMO_SERVE_ONLY", "yes")
