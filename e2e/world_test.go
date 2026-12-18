@@ -45,6 +45,11 @@ var quakeOutlets = []outlet{
 
 const quakeTitle = "Magnitude 8 earthquake strikes off Chile, tsunami warning issued"
 
+var quakeWords = map[string]string{
+	"outlet1": "today", "outlet2": "overnight", "outlet3": "officially", "outlet4": "nationwide",
+	"outlet5": "urgently", "outlet6": "again", "outlet7": "locally", "outlet8": "widely",
+}
+
 // world is a fake internet: GDELT, a few RSS feeds, Hacker News and arXiv,
 // all served from one httptest server. Phase 1 is a calm morning; phase 2
 // adds a story that many outlets publish in the last hour; phase 3 only adds one
@@ -167,16 +172,19 @@ func (w *world) rss(rw http.ResponseWriter, name string, phase int) {
 		}
 	case "journal":
 		items = []item{
-			{"Port strike paralyses Rotterdam as dockers walk out", "Les dockers ont cessé le travail.", "https://journal.example.org/greve-port"},
+			{"Port strike paralyses Rotterdam as dockers walk out again", "Les dockers ont cessé le travail.", "https://journal.example.org/greve-port"},
 			{"La banque centrale maintient ses taux d'intérêt", "Le taux directeur ne change pas.", "https://journal.example.org/taux"},
 		}
 	case "late":
 		if phase >= 3 {
-			items = []item{{"Port strike paralyses Rotterdam as dockers walk out", "Ships wait at anchor.", "https://late.example.org/port"}}
+			items = []item{{"Port strike paralyses Rotterdam as all dockers walk out", "Ships wait at anchor.", "https://late.example.org/port"}}
 		}
 	default:
 		if phase == 2 && strings.HasPrefix(name, "outlet") {
-			items = []item{{quakeTitle, "A powerful earthquake struck off the coast.", "https://" + name + ".example.org/quake"}}
+			// Each outlet words it its own way: a copy of another's title
+			// would count as that outlet.
+			title := quakeTitle + " " + quakeWords[name]
+			items = []item{{title, "A powerful earthquake struck off the coast.", "https://" + name + ".example.org/quake"}}
 		}
 	}
 	pub := w.now.Add(-10 * time.Minute).Format(time.RFC1123Z)

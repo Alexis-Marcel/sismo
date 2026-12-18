@@ -215,7 +215,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("world://rising after the quake: %+v", rising)
 	}
 	quake := rising.Events[0]
-	if quake.Title != quakeTitle || quake.Sources != len(quakeOutlets) || quake.Countries != len(quakeOutlets) || !quake.Rising {
+	if !strings.HasPrefix(quake.Title, quakeTitle) || quake.Sources != len(quakeOutlets) || quake.Countries != len(quakeOutlets) || !quake.Rising {
 		t.Errorf("quake: %+v", quake)
 	}
 	var risingList struct {
