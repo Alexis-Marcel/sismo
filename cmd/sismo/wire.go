@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/cluster"
@@ -51,7 +53,7 @@ var (
 		}
 		return embed.NewHTTP(cfg.EmbedURL, cfg.EmbedModel, cfg.EmbedKey, &http.Client{Timeout: 5 * time.Minute}, opts...)
 	}
-	newClusterer = func(st model.Store, e model.Embedder) Clusterer {
-		return cluster.New(st, e, cluster.Options{})
+	newClusterer = func(st model.Store, e model.Embedder, cfg Config) Clusterer {
+		return cluster.New(st, e, cluster.Options{MeansPath: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".means.json"})
 	}
 )

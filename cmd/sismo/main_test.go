@@ -86,12 +86,12 @@ func wireFakes(t *testing.T) *fakeStore {
 		openStore = saved[0].(func(string) (model.Store, error))
 		newSources = saved[1].(func(Config) ([]model.Source, error))
 		newEmbedder = saved[2].(func(Config) model.Embedder)
-		newClusterer = saved[3].(func(model.Store, model.Embedder) Clusterer)
+		newClusterer = saved[3].(func(model.Store, model.Embedder, Config) Clusterer)
 	})
 	openStore = func(string) (model.Store, error) { return st, nil }
 	newSources = func(Config) ([]model.Source, error) { return []model.Source{fakeSource{"rss"}, fakeSource{"hn"}}, nil }
 	newEmbedder = func(Config) model.Embedder { return fakeEmbedder{} }
-	newClusterer = func(model.Store, model.Embedder) Clusterer { return fakeClusterer{st} }
+	newClusterer = func(model.Store, model.Embedder, Config) Clusterer { return fakeClusterer{st} }
 	return st
 }
 
@@ -246,7 +246,10 @@ func TestServeOnly(t *testing.T) {
 	st := wireFakes(t)
 	newSources = func(Config) ([]model.Source, error) { t.Error("sources made"); return nil, nil }
 	newEmbedder = func(Config) model.Embedder { t.Error("embedder made"); return fakeEmbedder{} }
-	newClusterer = func(model.Store, model.Embedder) Clusterer { t.Error("clusterer made"); return fakeClusterer{st} }
+	newClusterer = func(model.Store, model.Embedder, Config) Clusterer {
+		t.Error("clusterer made")
+		return fakeClusterer{st}
+	}
 	cfg := Config{DB: filepath.Join(t.TempDir(), "sismo.db"), Transport: "http", Addr: "127.0.0.1:0", ServeOnly: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

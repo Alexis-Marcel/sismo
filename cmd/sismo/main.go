@@ -152,7 +152,7 @@ func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mc
 		log.Printf("warning: no SISMO_EMBED_URL, the hash embedder only groups near-identical headlines in one language")
 	}
 	emb := newEmbedder(cfg)
-	cl := newClusterer(st, emb)
+	cl := newClusterer(st, emb, cfg)
 	if err := cl.Load(ctx); err != nil {
 		return nil, nil, fmt.Errorf("load events: %w", err)
 	}
