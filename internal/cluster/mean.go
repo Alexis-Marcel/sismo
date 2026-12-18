@@ -1,7 +1,11 @@
 package cluster
 
 import (
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"math"
+	"os"
 
 	"github.com/Alexis-Marcel/sismo/internal/embed"
 )
@@ -124,4 +128,69 @@ func (sp *space) generic(v []float32) bool {
 		n += float64(mu[i]) * float64(mu[i])
 	}
 	return n > 0 && d/math.Sqrt(n) >= genericHub
+}
+
+// savedSpace is the means as written to Options.MeansPath.
+type savedSpace struct {
+	All   savedMean            `json:"all"`
+	Langs map[string]savedMean `json:"langs"`
+}
+
+type savedMean struct {
+	Sum []float64 `json:"sum"`
+	N   int       `json:"n"`
+}
+
+// save writes the running means to path (atomically), so a restart compares
+// new articles in the same space as the reloaded centroids.
+func (sp *space) save(path string) error {
+	out := savedSpace{All: savedMean{sp.all.sum, sp.all.n}, Langs: map[string]savedMean{}}
+	for l, m := range sp.langs {
+		out.Langs[l] = savedMean{m.sum, m.n}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// load reads means saved by save; a missing file is no error.
+func (sp *space) load(path string) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var in savedSpace
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	sp.all = mean{sum: in.All.Sum, n: in.All.N}
+	sp.langs = map[string]*mean{}
+	for l, m := range in.Langs {
+		sp.langs[l] = &mean{sum: m.Sum, n: m.N}
+	}
+	sp.update()
+	return nil
+}
+
+// dot is the cosine of two unit vectors. Every vector the clusterer compares
+// (centred articles, seeds, centroids, prototypes) is kept normalised, so the
+// norms embed.Cosine recomputes are not needed on the hot path.
+func dot(a, b []float32) float64 {
+	if len(a) != len(b) {
+		return 0
+	}
+	var d float32
+	for i, x := range a {
+		d += x * b[i]
+	}
+	return float64(d)
 }

@@ -16,6 +16,12 @@
 // title already run by another outlet of the event (syndicated copy) does not
 // count a new outlet.
 //
+// The same story can still open two events (a headline worded far from the
+// first one's seeds its own); after each batch, events whose centroids reach
+// Options.MergeThreshold are merged into the older one (see merge.go). An
+// event's topic is the one its sources hint, else the topic most of its
+// articles are closest to.
+//
 // cmd/clustereval replays a real database's articles through the clusterer
 // and prints the top events, to judge a change on real data.
 package cluster

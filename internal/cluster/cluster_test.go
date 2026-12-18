@@ -23,7 +23,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{st: newFakeStore(), emb: newFakeEmbedder(), now: t0}
-	r.c = New(r.st, r.emb, Options{Threshold: 0.8, Now: func() time.Time { return r.now }})
+	r.c = New(r.st, r.emb, Options{Threshold: 0.8, MergeThreshold: 0.95, Now: func() time.Time { return r.now }})
 	return r
 }
 
@@ -186,8 +186,9 @@ func TestTopicHintVote(t *testing.T) {
 	c := r.art("three", v, "c.example.org", "", "en", t0)
 	a.Topics, b.Topics, c.Topics = []string{"ai"}, []string{"ai", "science"}, []string{"not-a-topic"}
 	r.add(t, a, b, c)
-	if e := r.st.events[r.eventOf(t, "one")]; e.Topic != "ai" {
-		t.Fatalf("topic %q, want the hinted ai", e.Topic)
+	// Three articles read as tech, two hints say ai: the text wins.
+	if e := r.st.events[r.eventOf(t, "one")]; e.Topic != "tech" {
+		t.Fatalf("topic %q, want tech", e.Topic)
 	}
 }
 
@@ -304,9 +305,9 @@ func TestSyndicatedCopiesCountOnce(t *testing.T) {
 	c := New(st, embed.NewHash(256), Options{})
 	now := time.Now()
 	in := []model.Article{
-		{URL: "https://a.example.org/1", Title: "Storm hits the coast, thousands without power", Source: "a.example.org", Published: now},
-		{URL: "https://b.example.org/1", Title: "Storm hits the coast, thousands without power", Source: "b.example.org", Published: now},
-		{URL: "https://c.example.org/1", Title: "Storm hits the coast; thousands without power!", Source: "c.example.org", Published: now},
+		{URL: "https://a.example.org/1", Title: "Storm hits the coast, thousands without power", Source: "a.example.org", Country: "GB", Published: now},
+		{URL: "https://b.example.org/1", Title: "Storm hits the coast, thousands without power", Source: "b.example.org", Country: "GB", Published: now},
+		{URL: "https://c.example.org/1", Title: "Storm hits the coast; thousands without power!", Source: "c.example.org", Country: "GB", Published: now},
 	}
 	arts, _ := st.AddArticles(context.Background(), in)
 	changed, _, err := c.Add(context.Background(), arts)
@@ -315,5 +316,61 @@ func TestSyndicatedCopiesCountOnce(t *testing.T) {
 	}
 	if len(changed) != 1 || changed[0].Articles != 3 || changed[0].Sources != 1 {
 		t.Fatalf("got %+v, want one event of 3 articles and 1 source", changed)
+	}
+}
+
+// Two events whose centroids come close are one story: the younger is merged
+// into the older, its articles move, and it is left empty and inactive.
+func TestMergeSplitStory(t *testing.T) {
+	r := newRig(t)
+	r.c = New(r.st, r.emb, Options{Threshold: 0.8, MergeThreshold: 0.84, Now: func() time.Time { return r.now }})
+	a := r.art("a", []float32{1, 0}, "one.example.org", "GR", "el", t0)
+	a2 := r.art("a2", []float32{1, 0}, "three.example.org", "GR", "el", t0)
+	b := r.art("b", []float32{0.85, 0.5268}, "two.example.org", "GR", "el", t0.Add(time.Minute))
+	b2 := r.art("b2", []float32{0.85, 0.5268}, "four.example.org", "GR", "el", t0.Add(time.Minute))
+	changed, _ := r.add(t, a, a2, b, b2)
+	ea, eb := r.eventOf(t, "a"), r.eventOf(t, "b")
+	if ea != eb {
+		t.Fatalf("a in %d, b in %d: not merged", ea, eb)
+	}
+	var emptied bool
+	for _, e := range changed {
+		if e.ID != ea && e.Articles == 0 && e.Score == 0 {
+			emptied = true
+		}
+	}
+	if !emptied {
+		t.Fatalf("the absorbed event was not saved empty: %+v", changed)
+	}
+	if e := r.st.events[ea]; e.Articles != 4 || e.Sources != 4 {
+		t.Fatalf("kept event %+v", e)
+	}
+	if len(r.c.events) != 1 {
+		t.Fatalf("%d active events, want 1", len(r.c.events))
+	}
+}
+
+// The same wire headline run by outlets of several countries is a story
+// travelling: every outlet counts, and it rises.
+func TestWireHeadlineAcrossCountriesCounts(t *testing.T) {
+	st := newFakeStore()
+	c := New(st, embed.NewHash(256), Options{})
+	now := time.Now()
+	var in []model.Article
+	for i, cc := range []string{"GB", "US", "FR", "DE", "IT", "ES", "JP", "BR"} {
+		in = append(in, model.Article{URL: fmt.Sprintf("https://o%d.example.org/1", i),
+			Title: "Strong earthquake strikes off the coast of Japan", Source: fmt.Sprintf("o%d.example.org", i),
+			Country: cc, Lang: "en", Published: now})
+	}
+	arts, _ := st.AddArticles(context.Background(), in)
+	changed, risen, err := c.Add(context.Background(), arts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 1 || changed[0].Sources != 8 || len(changed[0].Countries) != 8 {
+		t.Fatalf("got %+v, want one event of 8 sources in 8 countries", changed)
+	}
+	if len(risen) != 1 {
+		t.Fatal("the wire story did not rise")
 	}
 }

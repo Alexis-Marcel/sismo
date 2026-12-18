@@ -33,6 +33,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// opts are the clusterer options the flags set.
+var opts cluster.Options
+
 func main() {
 	dbPath := flag.String("db", "", "sismo database to read the articles from (read only)")
 	url := flag.String("url", "http://localhost:11434", "embedding endpoint")
@@ -41,6 +44,10 @@ func main() {
 	last := flag.Int("last", 0, "only the most recently fetched articles (0: all)")
 	top := flag.Int("top", 25, "events to print")
 	members := flag.Int("members", 0, "also print the articles of the first n events")
+	flag.Float64Var(&opts.Threshold, "threshold", 0, "cluster.Options.Threshold (0: default)")
+	flag.Float64Var(&opts.MergeThreshold, "merge", 0, "cluster.Options.MergeThreshold (0: default)")
+	flag.Float64Var(&opts.SeedSlack, "slack", 0, "cluster.Options.SeedSlack (0: default)")
+	flag.Float64Var(&opts.SameLangBar, "langbar", 0, "cluster.Options.SameLangBar (0: default)")
 	flag.Parse()
 	if *dbPath == "" || *name == "" {
 		flag.Usage()
@@ -71,7 +78,8 @@ func run(ctx context.Context, dbPath, url, name, cachePath string, last, top, me
 	emb.load()
 	defer emb.save()
 	var now time.Time
-	c := cluster.New(st, emb, cluster.Options{Now: func() time.Time { return now }})
+	opts.Now = func() time.Time { return now }
+	c := cluster.New(st, emb, opts)
 
 	// One batch per fetch minute, as the engine clusters what each fetch brings.
 	for len(arts) > 0 {
@@ -97,13 +105,38 @@ func run(ctx context.Context, dbPath, url, name, cachePath string, last, top, me
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%-3s %5s %4s %4s %4s %4s  %-11s %s\n", "#", "SCORE", "ART", "SRC", "CTRY", "LANG", "TOPIC", "TITLE")
+	fmt.Printf("%-3s %5s %4s %4s %4s %4s %4s  %-11s %s\n", "#", "SCORE", "ART", "SRC", "CTRY", "LANG", "COH", "TOPIC", "TITLE")
 	for i, e := range evs {
 		t := []rune(e.Title)
 		if len(t) > 90 {
 			t = append(t[:89], '…')
 		}
-		fmt.Printf("%-3d %5.1f %4d %4d %4d %4d  %-11s %s\n", i+1, e.Score, e.Articles, e.Sources, len(e.Countries), len(e.Langs), e.Topic, string(t))
+		coh, _ := c.Cohesion(e.ID)
+		fmt.Printf("%-3d %5.1f %4d %4d %4d %4d %4.2f  %-11s %s\n", i+1, e.Score, e.Articles, e.Sources, len(e.Countries), len(e.Langs), coh, e.Topic, string(t))
+	}
+	// The closest other top event, to spot one story split in two.
+	cens := make([][]float32, len(evs))
+	for i, e := range evs {
+		full, _, err := st.Event(ctx, e.ID)
+		if err != nil {
+			return err
+		}
+		cens[i] = full.Centroid
+	}
+	fmt.Println("\nclosest pairs (centroid cosine):")
+	for i := range evs {
+		best, bj := -1.0, -1
+		for j := range evs {
+			if j != i {
+				if s := embed.Cosine(cens[i], cens[j]); s > best {
+					best, bj = s, j
+				}
+			}
+		}
+		if bj > i || best < 0.5 {
+			continue
+		}
+		fmt.Printf("  #%d ~ #%d  %.2f\n", bj+1, i+1, best)
 	}
 	for i, e := range evs[:min(members, len(evs))] {
 		_, arts, err := st.Event(ctx, e.ID)
