@@ -410,3 +410,27 @@ func TestClip(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// On the real store an emptied event reads back with a zero LastSeen: it is
+// still told merged.
+func TestWorldEventMergedInStore(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/sismo.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	e := model.Event{Title: "Summit", FirstSeen: now, LastSeen: now, Articles: 2, Sources: 2}
+	if err := st.SaveEvent(ctx, &e); err != nil {
+		t.Fatal(err)
+	}
+	e.Articles, e.Sources, e.FirstSeen, e.LastSeen = 0, 0, time.Unix(0, 0).UTC(), time.Unix(0, 0).UTC()
+	if err := st.SaveEvent(ctx, &e); err != nil {
+		t.Fatal(err)
+	}
+	_, c := connect(t, st, nil)
+	var out eventOut
+	if msg := c.call("world_event", map[string]any{"id": e.ID}, &out); !strings.Contains(msg, "merged into another") {
+		t.Fatalf("merged event: %q", msg)
+	}
+}

@@ -195,7 +195,7 @@ func (o Options) event(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if e.Articles == 0 && e.LastSeen.Equal(time.Unix(0, 0)) {
+	if e.Articles == 0 && !e.LastSeen.After(time.Unix(0, 0)) {
 		// merged into another event by the clusterer, emptied
 		http.Error(w, "no such event: merged into another", http.StatusNotFound)
 		return
