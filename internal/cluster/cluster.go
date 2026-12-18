@@ -1,0 +1,522 @@
+package cluster
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Alexis-Marcel/sismo/internal/embed"
+	"github.com/Alexis-Marcel/sismo/internal/model"
+)
+
+// DefaultThreshold is the cosine similarity an article needs to join an event
+// with a multilingual sentence model. It was set from similarities measured
+// with paraphrase-multilingual (Ollama) on headline pairs: the same story told
+// in two languages scored 0.73 to 0.92 (Japanese against English, the
+// hardest, 0.73), different stories on the same subject 0.29 to 0.57 (two
+// earthquakes in two countries, 0.57; iPhone against Galaxy launch, 0.52).
+// 0.65 sits in the middle of that gap. bge-m3 has no such gap on short
+// headlines (0.60 for one story in Japanese and English, 0.71 for iPhone
+// against Galaxy): it clusters worse here, whatever the threshold.
+const DefaultThreshold = 0.65
+
+// HashThreshold suits embed.NewHash, which only sees shared words: same-language
+// paraphrases score 0.4 to 0.5, so it is set high to merge little and wrongly
+// rarely.
+const HashThreshold = 0.5
+
+// ThresholdFor returns the default threshold for an embedder, by its name.
+func ThresholdFor(embedderName string) float64 {
+	if strings.HasPrefix(embedderName, "hash") {
+		return HashThreshold
+	}
+	return DefaultThreshold
+}
+
+// Options tune the clusterer. Zero values take the defaults.
+type Options struct {
+	Threshold     float64          // cosine to join an event (ThresholdFor the embedder)
+	Window        time.Duration    // an event not seen for this long leaves memory (48h)
+	HalfLife      time.Duration    // score halves when an event is not seen for this long (12h)
+	RisingSources int              // distinct outlets in the last hour to be rising (5)
+	RisingFactor  float64          // and this times the previous hours' rate (3)
+	Now           func() time.Time // clock, for tests (time.Now)
+}
+
+func (o *Options) defaults(emb model.Embedder) {
+	if o.Threshold <= 0 {
+		o.Threshold = ThresholdFor(emb.Name())
+	}
+	if o.Window <= 0 {
+		o.Window = 48 * time.Hour
+	}
+	if o.HalfLife <= 0 {
+		o.HalfLife = 12 * time.Hour
+	}
+	if o.RisingSources <= 0 {
+		o.RisingSources = 5
+	}
+	if o.RisingFactor <= 0 {
+		o.RisingFactor = 3
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+}
+
+// Clusterer assigns articles to events. It is safe for concurrent use.
+type Clusterer struct {
+	st   model.Store
+	emb  model.Embedder
+	opts Options
+
+	mu     sync.Mutex
+	events map[int64]*state
+	protos map[string][]float32 // topic prototypes, embedded once
+}
+
+// state is what the clusterer remembers of an active event.
+type state struct {
+	ev        model.Event
+	sum       []float64 // sum of member vectors: centroid before normalising
+	sources   map[string]bool
+	countries map[string]bool
+	langs     map[string]bool
+	places    map[string]int
+	hints     map[string]int // topic hints of the articles
+	arrivals  []arrival      // within the window, for velocity and rising
+	titles    []candidate    // headline candidates
+}
+
+type arrival struct {
+	at     time.Time
+	source string
+}
+
+type candidate struct {
+	title, lang string
+	vec         []float32 // nil for a headline reloaded from the store
+}
+
+// New returns a clusterer saving its events in st.
+func New(st model.Store, emb model.Embedder, opts Options) *Clusterer {
+	opts.defaults(emb)
+	return &Clusterer{st: st, emb: emb, opts: opts, events: map[int64]*state{}}
+}
+
+// Load reads the active events and their articles from the store, so a
+// restart continues the same events.
+func (c *Clusterer) Load(ctx context.Context) error {
+	now := c.opts.Now()
+	evs, err := c.st.ActiveEvents(ctx, now.Add(-c.opts.Window))
+	if err != nil {
+		return fmt.Errorf("cluster: load: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range evs {
+		ev, arts, err := c.st.Event(ctx, e.ID)
+		if err != nil {
+			return fmt.Errorf("cluster: load event %d: %w", e.ID, err)
+		}
+		if len(ev.Centroid) == 0 {
+			ev.Centroid = e.Centroid
+		}
+		s := newState(ev)
+		n := float64(max(ev.Articles, 1))
+		for i, x := range ev.Centroid {
+			s.sum[i] = float64(x) * n
+		}
+		for _, a := range arts {
+			s.note(a, now, c.opts.Window)
+		}
+		s.titles = []candidate{{title: ev.Title}}
+		c.events[ev.ID] = s
+	}
+	return nil
+}
+
+func newState(ev model.Event) *state {
+	return &state{ev: ev, sum: make([]float64, len(ev.Centroid)),
+		sources: map[string]bool{}, countries: map[string]bool{}, langs: map[string]bool{},
+		places: map[string]int{}, hints: map[string]int{}}
+}
+
+// note records an article's outlet, country, language, places, hints and arrival.
+func (s *state) note(a model.Article, now time.Time, window time.Duration) {
+	if a.Source != "" {
+		s.sources[a.Source] = true
+	}
+	if a.Country != "" {
+		s.countries[strings.ToUpper(a.Country)] = true
+	}
+	if a.Lang != "" {
+		s.langs[strings.ToLower(a.Lang)] = true
+	}
+	for _, p := range a.Places {
+		s.places[strings.ToUpper(p)]++
+	}
+	for _, h := range a.Topics {
+		if slices.Contains(model.Topics, h) {
+			s.hints[h]++
+		}
+	}
+	at := articleTime(a, now)
+	if now.Sub(at) < window {
+		s.arrivals = append(s.arrivals, arrival{at: at, source: a.Source})
+	}
+}
+
+// articleTime is when the article appeared: published, else fetched, never
+// in the future.
+func articleTime(a model.Article, now time.Time) time.Time {
+	t := a.Published
+	if t.IsZero() {
+		t = a.Fetched
+	}
+	if t.IsZero() || t.After(now) {
+		t = now
+	}
+	return t
+}
+
+// Text is what is embedded for an article: its title and the first sentence
+// of its summary.
+func Text(a model.Article) string {
+	t := strings.TrimSpace(a.Title)
+	s := firstSentence(a.Summary)
+	if s == "" || strings.EqualFold(s, t) || strings.HasPrefix(s, t) {
+		return t
+	}
+	return t + ". " + s
+}
+
+func firstSentence(s string) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	for i, c := range r {
+		if c == '。' || c == '！' || c == '？' ||
+			((c == '.' || c == '!' || c == '?') && (i+1 == len(r) || r[i+1] == ' ')) {
+			r = r[:i+1]
+			break
+		}
+	}
+	if len(r) > 200 {
+		r = r[:200]
+	}
+	return strings.TrimSpace(string(r))
+}
+
+// Add assigns the articles to events, saves the events and the assignments,
+// and returns the events that changed and those that just became rising.
+// Articles should carry their store ID; one without is clustered but not
+// assigned in the store.
+func (c *Clusterer) Add(ctx context.Context, arts []model.Article) (changed, risen []model.Event, err error) {
+	if len(arts) == 0 {
+		return nil, nil, nil
+	}
+	if err := c.loadProtos(ctx); err != nil {
+		return nil, nil, err
+	}
+	texts := make([]string, len(arts))
+	for i, a := range arts {
+		texts[i] = Text(a)
+	}
+	vecs, err := c.emb.Embed(ctx, texts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cluster: embed: %w", err)
+	}
+	if len(vecs) != len(arts) {
+		return nil, nil, fmt.Errorf("cluster: %d vectors for %d articles", len(vecs), len(arts))
+	}
+	order := make([]int, len(arts))
+	for i := range order {
+		order[i] = i
+	}
+	now := c.opts.Now()
+	sort.SliceStable(order, func(i, j int) bool {
+		return articleTime(arts[order[i]], now).Before(articleTime(arts[order[j]], now))
+	})
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire(now)
+	touched := map[int64]*state{}
+	for _, i := range order {
+		a, v := arts[i], vecs[i]
+		s := c.nearest(v, now)
+		if s == nil {
+			s = newState(model.Event{FirstSeen: articleTime(a, now)})
+			s.sum = make([]float64, len(v))
+			if err := c.st.SaveEvent(ctx, &s.ev); err != nil {
+				return nil, nil, fmt.Errorf("cluster: save event: %w", err)
+			}
+			if now.Sub(s.ev.FirstSeen) < c.opts.Window {
+				c.events[s.ev.ID] = s
+			}
+		}
+		s.join(a, v, now, c.opts.Window)
+		touched[s.ev.ID] = s
+		if a.ID != 0 {
+			if err := c.st.Assign(ctx, a.ID, s.ev.ID); err != nil {
+				return nil, nil, fmt.Errorf("cluster: assign: %w", err)
+			}
+		}
+	}
+	ids := make([]int64, 0, len(touched))
+	for id := range touched {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		s := touched[id]
+		was := s.ev.Rising
+		c.refresh(s, now)
+		if err := c.st.SaveEvent(ctx, &s.ev); err != nil {
+			return nil, nil, fmt.Errorf("cluster: save event: %w", err)
+		}
+		changed = append(changed, s.snapshot())
+		if s.ev.Rising && !was {
+			risen = append(risen, s.snapshot())
+		}
+	}
+	return changed, risen, nil
+}
+
+// Refresh recomputes the score and rising flag of every active event, as both
+// decay with time, saves those that changed and returns them. Call it every
+// few minutes so stored scores stay current between articles.
+func (c *Clusterer) Refresh(ctx context.Context) ([]model.Event, error) {
+	now := c.opts.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire(now)
+	var out []model.Event
+	for _, s := range c.events {
+		score, rising := s.ev.Score, s.ev.Rising
+		c.refresh(s, now)
+		if s.ev.Rising == rising && math.Abs(s.ev.Score-score) <= 0.05*score {
+			continue
+		}
+		if err := c.st.SaveEvent(ctx, &s.ev); err != nil {
+			return out, fmt.Errorf("cluster: save event: %w", err)
+		}
+		out = append(out, s.snapshot())
+	}
+	slices.SortFunc(out, func(a, b model.Event) int { return int(a.ID - b.ID) })
+	return out, nil
+}
+
+// expire drops the events not seen within the window, and old arrivals.
+func (c *Clusterer) expire(now time.Time) {
+	for id, s := range c.events {
+		if now.Sub(s.ev.LastSeen) >= c.opts.Window {
+			delete(c.events, id)
+			continue
+		}
+		k := 0
+		for _, a := range s.arrivals {
+			if now.Sub(a.at) < c.opts.Window {
+				s.arrivals[k] = a
+				k++
+			}
+		}
+		s.arrivals = s.arrivals[:k]
+	}
+}
+
+// nearest returns the active event most similar to v, nil if none reaches
+// the threshold. Centroids are normalised, so a dot product is the cosine.
+func (c *Clusterer) nearest(v []float32, now time.Time) *state {
+	var best *state
+	bestSim := c.opts.Threshold
+	for _, s := range c.events {
+		if now.Sub(s.ev.LastSeen) >= c.opts.Window {
+			continue
+		}
+		if sim := embed.Cosine(v, s.ev.Centroid); sim >= bestSim {
+			if best == nil || sim > bestSim || s.ev.ID < best.ev.ID {
+				best, bestSim = s, sim
+			}
+		}
+	}
+	return best
+}
+
+// join adds an article and its vector to the event.
+func (s *state) join(a model.Article, v []float32, now time.Time, window time.Duration) {
+	if len(s.sum) != len(v) { // first article, or a model change
+		s.sum = make([]float64, len(v))
+	}
+	for i, x := range v {
+		s.sum[i] += float64(x)
+	}
+	cen := make([]float32, len(s.sum))
+	for i, x := range s.sum {
+		cen[i] = float32(x)
+	}
+	s.ev.Centroid = embed.Normalize(cen)
+	s.ev.Articles++
+	at := articleTime(a, now)
+	if s.ev.FirstSeen.IsZero() || at.Before(s.ev.FirstSeen) {
+		s.ev.FirstSeen = at
+	}
+	if at.After(s.ev.LastSeen) {
+		s.ev.LastSeen = at
+	}
+	s.note(a, now, window)
+	if t := strings.TrimSpace(a.Title); t != "" {
+		s.titles = append(s.titles, candidate{title: t, lang: strings.ToLower(a.Lang), vec: v})
+	}
+}
+
+// maxTitles bounds the headline candidates kept per event.
+const maxTitles = 24
+
+// refresh recomputes everything derived from the members: lists, title,
+// topic, velocity, rising and score.
+func (c *Clusterer) refresh(s *state, now time.Time) {
+	e := &s.ev
+	e.Sources = len(s.sources)
+	e.Countries = sortedKeys(s.countries)
+	e.Langs = sortedKeys(s.langs)
+	e.Places = byCount(s.places)
+	s.pickTitle(c.opts.Threshold)
+	e.Topic = c.topic(s)
+
+	hour := now.Add(-time.Hour)
+	var lastHour int
+	lastSources := map[string]bool{}
+	for _, a := range s.arrivals {
+		if a.at.After(hour) {
+			lastHour++
+			lastSources[a.source] = true
+		}
+	}
+	e.Velocity = float64(lastHour)
+	e.Rising = c.rising(s, len(lastSources), now)
+	e.Score = Score(e.Sources, len(e.Countries), len(lastSources), now.Sub(e.LastSeen), c.opts.HalfLife)
+}
+
+// rising: at least RisingSources distinct outlets in the last hour, and either
+// the event is younger than two hours or that is RisingFactor times its
+// average of distinct outlets per hour before.
+func (c *Clusterer) rising(s *state, lastSources int, now time.Time) bool {
+	if lastSources < c.opts.RisingSources {
+		return false
+	}
+	start := s.ev.FirstSeen
+	if w := now.Add(-c.opts.Window); start.Before(w) {
+		start = w
+	}
+	before := now.Add(-time.Hour).Sub(start).Hours()
+	if before < 1 {
+		return true // new and already widely covered
+	}
+	perHour := map[int64]map[string]bool{} // hour bucket -> outlets
+	cut := now.Add(-time.Hour)
+	for _, a := range s.arrivals {
+		if a.at.After(cut) {
+			continue
+		}
+		b := int64(cut.Sub(a.at) / time.Hour)
+		if perHour[b] == nil {
+			perHour[b] = map[string]bool{}
+		}
+		perHour[b][a.source] = true
+	}
+	var total int
+	for _, m := range perHour {
+		total += len(m)
+	}
+	return float64(lastSources) >= c.opts.RisingFactor*float64(total)/before
+}
+
+// Score is an event's importance:
+//
+//	log1p(sources) × (1 + 0.5·log1p(countries)) × (1 + 0.25·log1p(sourcesLastHour)) × 0.5^(age/halfLife)
+//
+// where sources and countries are distinct outlets and outlet countries, and
+// age is the time since the event was last seen. Breadth of coverage counts
+// the most, international reach next, a recent burst a little; a story fades
+// with a half-life when nobody writes about it anymore. Distinct outlets, not
+// articles, so one outlet repeating itself weighs nothing.
+func Score(sources, countries, sourcesLastHour int, age, halfLife time.Duration) float64 {
+	if age < 0 {
+		age = 0
+	}
+	decay := math.Pow(0.5, age.Hours()/halfLife.Hours())
+	return math.Log1p(float64(sources)) *
+		(1 + 0.5*math.Log1p(float64(countries))) *
+		(1 + 0.25*math.Log1p(float64(sourcesLastHour))) * decay
+}
+
+// pickTitle keeps the most central headline; English or French wins when
+// within 0.03 of the best. A reloaded headline (no vector) counts as
+// threshold-similar, so a clearly more central new one replaces it.
+func (s *state) pickTitle(threshold float64) {
+	if len(s.titles) == 0 {
+		return
+	}
+	score := func(c candidate) float64 {
+		sim := threshold
+		if c.vec != nil {
+			sim = embed.Cosine(c.vec, s.ev.Centroid)
+		}
+		if c.lang == "en" || c.lang == "fr" {
+			sim += 0.03
+		}
+		return sim
+	}
+	slices.SortStableFunc(s.titles, func(a, b candidate) int {
+		sa, sb := score(a), score(b)
+		switch {
+		case sa > sb:
+			return -1
+		case sa < sb:
+			return 1
+		}
+		return 0
+	})
+	if len(s.titles) > maxTitles {
+		s.titles = s.titles[:maxTitles]
+	}
+	s.ev.Title = s.titles[0].title
+}
+
+func (s *state) snapshot() model.Event {
+	e := s.ev
+	e.Countries = slices.Clone(e.Countries)
+	e.Langs = slices.Clone(e.Langs)
+	e.Places = slices.Clone(e.Places)
+	e.Centroid = slices.Clone(e.Centroid)
+	return e
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func byCount(m map[string]int) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if m[a] != m[b] {
+			return m[b] - m[a]
+		}
+		return strings.Compare(a, b)
+	})
+	return out
+}
