@@ -469,24 +469,25 @@ func (c *Clusterer) nearest(v []float32, lang string, now time.Time) *state {
 	return best
 }
 
-// vouched tells whether a newcomer agrees with at least two of an event's
-// members, each by the same bar as the seed's. A centroid and a seed can
-// both be close to a text the model barely tells apart while the members are
-// unrelated to each other: such an event gathered "Δύσκολα", a Ukrainian
-// city's Christmas trees and Bosnian politics. Two members vouching keeps a
-// story's event growing and an incoherent one from growing further.
+// vouched tells whether a newcomer agrees with at least half of an event's
+// kept members (two at least), each by the same bar as the seed's. A
+// centroid and a seed can both be close to a text the model barely tells
+// apart while the members are unrelated to each other: such an event
+// gathered "Δύσκολα", a Ukrainian city's Christmas trees and Bosnian
+// politics. A story's members agree with each other, so its event keeps
+// growing; an incoherent one stops.
 func (c *Clusterer) vouched(s *state, v []float32, lang string) bool {
 	if len(s.members) < 2 {
 		return true
 	}
-	n := 0
+	need, n := max(2, len(s.members)/2), 0
 	for _, m := range s.members {
 		bar := c.opts.Threshold - c.opts.SeedSlack
 		if lang != "" && lang == m.lang {
 			bar = c.opts.Threshold + c.opts.SameLangBar
 		}
 		if dot(v, m.vec) >= bar {
-			if n++; n == 2 {
+			if n++; n == need {
 				return true
 			}
 		}
