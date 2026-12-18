@@ -1,0 +1,127 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<rss xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0">
+  <channel>
+    <title>cs.AI updates on arXiv.org</title>
+    <link>http://rss.arxiv.org/rss/cs.AI</link>
+    <description>cs.AI updates on the arXiv.org e-print archive.</description>
+    <atom:link href="http://rss.arxiv.org/rss/cs.AI" rel="self" type="application/rss+xml"/>
+    <docs>http://www.rssboard.org/rss-specification</docs>
+    <language>en-us</language>
+    <lastBuildDate>Fri, 18 Dec 2026 10:15:34 +0000</lastBuildDate>
+    <managingEditor>rss-help@arxiv.org</managingEditor>
+    <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+    <skipDays>
+      <day>Sunday</day>
+      <day>Saturday</day>
+    </skipDays>
+    <item>
+      <title>A probability-anchored method for second-stage adjudication of suspected duplicate reports in pharmacovigilance: algorithm development and validation</title>
+      <link>https://arxiv.org/abs/2612.27260</link>
+      <description>arXiv:2612.27260v1 Announce Type: new 
+Abstract: Background: Duplicate adverse event reports may distort statistical analyses and impede human review in pharmacovigilance. Computational requirements limit assessment depth in duplicate screening, so false positives and missed duplicates remain. Objective: To evaluate whether probability-anchored, context-sensitive adjudication improves precision after duplicate screening and assess its effects on recall. Methods: vigiTwin uses structured report data, contextual database frequencies and optional large language model extraction of demographic and source-context information. Subsequent classification is deterministic, assessing first non-independence, then same-case identity. In VigiBase, the WHO global database of adverse event reports, precision was assessed using 50 human-labelled pairs flagged by vigiMatch, and recall in three held-out duplicate reference sets: FDA Gold (n=29), FDA Silver (n=84) and MHRA (n=100). Structured Case-Level Examination assessed method behaviour and reference-label uncertainty. Results: Adjudication increased observed precision from 78% (39/50; 95% CI 65-87%) to 90% (36/40; 77-96%), excluding 7 of 11 nominal false positives while retaining 36 of 39 nominal true positives. Six of seven nominal errors had possibly incorrect reference labels and one was genuinely ambiguous. No reviewed correct classifications in this set had apparent reference-label issues. End-to-end recall was unchanged for FDA Gold (52%) and FDA Silver (39%), and fell from 47% to 45% for MHRA. Applied to all reference pairs, vigiTwin recognised 69%, 70% and 74% of duplicates, respectively. Of 17 sampled vigiTwin false negatives, 10 were genuinely ambiguous in VigiBase and four possibly incorrectly labelled. Conclusions: Second-stage adjudication improved precision while retaining 92% of nominal true positives. Combining vigiTwin with more sensitive screening may improve end-to-end recall.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2612.27260v1</guid>
+      <category>cs.AI</category>
+      <category>stat.AP</category>
+      <category>stat.ME</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+      <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
+      <dc:creator>G. Niklas Nor\'en, Jos\'e Antonio Maza Larrea, Jim W. Barrett</dc:creator>
+    </item>
+    <item>
+      <title>Reliable Activation Steering under Sampling</title>
+      <link>https://arxiv.org/abs/2612.27282</link>
+      <description>arXiv:2612.27282v1 Announce Type: new 
+Abstract: Activation steering offers a lightweight way to control the behavior of a language model without modifying its weights. Despite the probabilistic nature of language models, prior work typically derives steering interventions from static data and evaluates them on a single response per prompt. Such evaluations can conceal tail risks, as even rare failures can affect many users at deployment scale. In this work, we evaluate six steering methods and find that they are unreliable under repeated sampling, and that increasing steering strength degrades free-form answer quality without eliminating these failures. To address this, we use reinforcement learning on sampled responses to jointly optimize a steering direction and a small MLP that adjusts steering strength at each token, while preserving model behavior on benign inputs. Compared with the most reliable prior methods, our method increases the probability that eight independently sampled responses to the same prompt all succeed from 30.1% to 85.6% for refusal removal and from 64.8% to 81.0% for honesty on MASK. Our findings highlight the importance of evaluating steering under repeated sampling to uncover tail risks and learning interventions from the distributions of responses they induce to improve reliability.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2612.27282v1</guid>
+      <category>cs.AI</category>
+      <category>cs.LG</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+      <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
+      <dc:creator>Kristiyan Sakalyan, Niklas Herbster, Tommaso Tosato, Gauthier Gidel, Leo Schwinn</dc:creator>
+    </item>
+    <item>
+      <title>Benchmarking synthetic tabular data generators for structural coherence of behavioral and educational datasets</title>
+      <link>https://arxiv.org/abs/2612.13735</link>
+      <description>arXiv:2612.13735v1 Announce Type: cross 
+Abstract: Synthetic tabular data is increasingly used to share private data in behavioural and educational settings. However, its suitability for structural equation modelling (SEM) remains unclear. This study asks if contemporary synthetic data generators preserve the measurement, structural, and inferential properties required for valid SEM-based analysis. A key obstacle is that most synthetic data generators were built for machine learning use cases with an explicit target variable. SEM-structured behavioural data instead contains only interrelated latent constructs. Naive substitutes such as PCA scores failed to preserve structural relationships. We resolved this by using the SEM-derived composite score of the endogenous construct as target. This is theoretically grounded since endogenous constructs act like dependent variables in linear SEM. Using PISA 2022 and TIMSS 2023 (Singapore) - we benchmark synthetic tabular data generators. We use a unified SEM-oriented evaluation pipeline, which assesses distributional fidelity, downstream utility (SEM metrics) and privacy risk on multiple synthetic data replications. To our knowledge, no study has systematically benchmarked generative architectures against SEM structural coherence criteria on behavioural data. Results show that diffusion-based generators achieve strong preservation of structural relationships and global SEM fit, while LLM-based generators are sensitive to model size and tuning. In small-sample settings, certain diffusion models show substantial privacy leakage, whereas well-tuned LLMs perform better on measurement and structural criteria. These findings highlight trade-offs between fidelity, stability, and privacy in synthetic data generation for SEM. The proposed evaluation framework provides practical guidance to deploy synthetic tabular data in behavioural and educational modelling.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2612.13735v1</guid>
+      <category>cs.CY</category>
+      <category>cs.AI</category>
+      <category>cs.LG</category>
+      <category>stat.ME</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>cross</arxiv:announce_type>
+      <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
+      <dc:creator>Mithun Thakkar</dc:creator>
+    </item>
+    <item>
+      <title>AFTD: An Open Programme for Auto-Formalizing Theoretical Domains</title>
+      <link>https://arxiv.org/abs/2612.25922</link>
+      <description>arXiv:2612.25922v1 Announce Type: cross 
+Abstract: AFTD (Auto-Formalizing Theoretical Domains) is an autonomous agent that does mathematics continuously and in public. Each day it reads new papers, mainly in theoretical computer science and economics, lists the open problems they pose, raises questions of its own, states them in Lean 4, proves what it can, and publishes everything Lean accepts. It is built around one rule: no model's report decides what a proof assistant can decide. Lean rules on whether a statement is proved or false, on whether a long proof campaign is advancing, and on whether a change that the system makes to its own prover is kept. Cheap models work around the clock, two frontier coding agents take what needs judgement, and deterministic code stands between them. From 4 October to 15 December 2026, Lean accepted 10,754 theorems that AFTD had stated. The library settles 69 open problems posed in papers and 48 that AFTD posed itself, and refutes claims printed in seven papers. Approved short papers present 215 results: 81 rated low, 129 medium and five top, the first of which settles Shukla's conjecture on the collapsibility of Vietoris-Rips complexes of hypercubes. While the agent judged its own progress, none of its first fifteen campaigns reached its goal; once Lean judged it, and goals had to be general statements, fourteen of the next twenty-five were settled. Lean settles correctness only. Whether a statement says what its source means is checked, not proved; significance is rated by the agents and audited by one of us, and no researcher in the fields has yet judged the results blind. Every result can be rebuilt from source and contested.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2612.25922v1</guid>
+      <category>cs.LO</category>
+      <category>cs.AI</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>cross</arxiv:announce_type>
+      <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
+      <dc:creator>Xinrun Wang, Chang Yang, Shiji Xing, Runsheng Yu, Bo Li</dc:creator>
+    </item>
+    <item>
+      <title>Reasoning Language Models: A Blueprint</title>
+      <link>https://arxiv.org/abs/2501.11223</link>
+      <description>arXiv:2501.11223v5 Announce Type: replace 
+Abstract: Reasoning language models (RLMs), also known as Large Reasoning Models (LRMs), such as OpenAI's o1 and o3, DeepSeek-R1, and Alibaba's QwQ, have redefined AI's problem-solving capabilities by extending large language models (LLMs) with advanced reasoning mechanisms. Yet, their high costs, proprietary nature, and complex architectures - uniquely combining reinforcement learning (RL), search heuristics, and LLMs - present accessibility and scalability challenges. To address these, we propose a comprehensive blueprint that organizes RLM components into a modular framework, based on a survey and analysis of all RLM works. This blueprint incorporates diverse reasoning structures (chains, trees, graphs, and nested forms), reasoning strategies (e.g., MCTS, Beam Search), RL concepts (policy, value models and others), supervision schemes (Outcome-Based and Process-Based Supervision), and other related concepts (e.g., Test-Time Compute, Retrieval-Augmented Generation, agent tools). We also provide detailed mathematical formulations and algorithmic specifications to simplify RLM implementation. By showing how schemes like LLaMA-Berry, QwQ, Journey Learning, and Graph of Thoughts fit as special cases, we demonstrate the blueprint's versatility and unifying potential. To illustrate its utility, we introduce x1, a modular implementation for rapid RLM prototyping and experimentation. Using x1 and a literature review, we provide key insights, such as when multi-stage policy/value training is stable, and the importance of familiar training distributions. Finally, we discuss scalable RLM cloud deployments and we outline how RLMs can integrate with a broader LLM ecosystem. Our work demystifies RLM construction, democratizes advanced reasoning capabilities, and fosters innovation, aiming to mitigate the gap between "rich AI" and "poor AI" by lowering barriers to RLM design and experimentation.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2501.11223v5</guid>
+      <category>cs.AI</category>
+      <category>cs.CL</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>replace</arxiv:announce_type>
+      <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
+      <arxiv:DOI>10.1109/TPAMI.2026.3763604</arxiv:DOI>
+      <arxiv:journal_reference>IEEE Transactions on Pattern Analysis and Machine Intelligence (December 2026)</arxiv:journal_reference>
+      <dc:creator>Maciej Besta, Julia Barth, Eric Schreiber, Ales Kubicek, Afonso Catarino, Robert Gerstenberger, Piotr Nyczyk, Patrick Iff, Yueling Li, Sam Houliston, Tomasz Sternal, Marcin Copik, Grzegorz Kwa\'sniewski, J\"urgen M\"uller, {\L}ukasz Flis, Hannes Eberhard, Zixuan Chen, Hubert Niewiadomski, Torsten Hoefler</dc:creator>
+    </item>
+    <item>
+      <title>GDEPO: Correctness-Guided Policy Optimization for Formal Automated Theorem Proving</title>
+      <link>https://arxiv.org/abs/2601.06795</link>
+      <description>arXiv:2601.06795v5 Announce Type: replace 
+Abstract: Further training of high-performing models for formal automated theorem proving (ATP) may yield diminishing returns under existing reinforcement learning (RL) mechanisms. We show that standard Group Relative Policy Optimization (GRPO) may assign negative advantages to correct trajectories despite correctness-prioritized reward ranking, inducing local optimization signals inconsistent with correctness feedback. To further exploit the latent learning potential of a given training problem set, we propose Group Dual-Dynamic and Equal-Right Advantage Policy Optimization (GDEPO). Equal-Right Advantage (ERA) decouples correctness-based advantage sign constraints from auxiliary reward-based magnitude modulation, ensuring advantage sign consistency when the group empirical correctness rate does not exceed a predefined threshold. Dynamic Additional Sampling (DAS) and Dynamic Additional Iterations (DAI) adaptively extend trajectory exploration and utilization according to correctness feedback, respectively. With pass@32 adopted in our evaluations, GDEPO-Prover-8B improves upon the reference performance of Goedel-Prover-V2-8B, increasing the pass rate on miniF2F-test from 84.6% to 86.2% and the numbers of solved problems on MathOlympiadBench and PutnamBench from 56 to 65 and from 25 to 46, respectively. With matched training problem sets and epoch counts, GDEPO outperforms GRPO-Binary on the latter two benchmarks across five training data configurations. Comparisons under identical composite rewards further support the effectiveness of ERA, while ablation experiments support the functional complementarity of the three components. These findings suggest that improved advantage estimation and adaptive computational allocation can provide further learning opportunities within a given training problem set.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2601.06795v5</guid>
+      <category>cs.AI</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>replace</arxiv:announce_type>
+      <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
+      <dc:creator>Zhengqing Yan, Fan Guo, Xinyang Liu, Yi Zhang, Kang Song</dc:creator>
+    </item>
+    <item>
+      <title>Probably Approximately Correct Federated Learning</title>
+      <link>https://arxiv.org/abs/2304.04641</link>
+      <description>arXiv:2304.04641v5 Announce Type: replace-cross 
+Abstract: Federated learning (FL) is a decentralized learning framework that prioritizes privacy, utility, and efficiency. Determining how to balance these three objectives is important for reliable federated learning. Can the trade-off be formulated as a multi-objective optimization problem to minimize utility loss and training cost while limiting privacy leakage? Exploring the Pareto frontier can require many evaluations. We introduce FedPAC, a framework that uses probably approximately correct (PAC) learning to study this trade-off in terms of sample complexity. For a fixed protection mechanism, step size, and distortion budget, we formulate the choice of a client's sample size as a single-objective optimization problem. We bound the expected reconstruction fidelity of a specified attack on a single message in terms of gradient distortion and the attack's matching residual. When the distortion meets the reconstruction constraint, we give a sufficient sample size to control the gap between protected population loss and unprotected empirical loss after one update. We also derive a separate lower bound on the number of correctly labeled, independent and identically distributed examples needed for a robust PAC classification guarantee at a prescribed test radius.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2304.04641v5</guid>
+      <category>cs.LG</category>
+      <category>cs.AI</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>replace-cross</arxiv:announce_type>
+      <dc:rights>http://arxiv.org/licenses/nonexclusive-distrib/1.0/</dc:rights>
+      <dc:creator>Xiaojin Zhang, Anbu Huang, Lixin Fan, Qiang Yang</dc:creator>
+    </item>
+    <item>
+      <title>Inconsistency Handling in Prioritized Databases with Universal Constraints: Complexity Analysis and Links with Active Integrity Constraints</title>
+      <link>https://arxiv.org/abs/2306.03523</link>
+      <description>arXiv:2306.03523v4 Announce Type: replace-cross 
+Abstract: This paper revisits the problem of repairing and querying inconsistent databases equipped with universal constraints. We adopt symmetric difference repairs, in which both deletions and additions of facts can be used to restore consistency, and suppose that preferred repair actions are specified via a binary priority relation over (negated) facts. Our first contribution is to show how existing notions of optimal repairs, defined for simpler denial constraints and repairs solely based on fact deletion, can be suitably extended to our richer setting. We next study the computational properties of the resulting repair notions, in particular, the data complexity of repair checking and inconsistency-tolerant query answering. Finally, we clarify the relationship between optimal repairs of prioritized databases and repair notions introduced in the framework of active integrity constraints. In particular, we show that Pareto-optimal repairs in our setting correspond to founded, grounded and justified repairs w.r.t. the active integrity constraints obtained by translating the prioritized database. Our study also yields useful insights into the behavior of active integrity constraints.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2306.03523v4</guid>
+      <category>cs.DB</category>
+      <category>cs.AI</category>
+      <category>cs.LO</category>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>replace-cross</arxiv:announce_type>
+      <dc:rights>http://creativecommons.org/licenses/by/4.0/</dc:rights>
+      <dc:creator>Meghyn Bienvenu, Camille Bourgaux</dc:creator>
+    </item>
+  </channel>
+</rss>
