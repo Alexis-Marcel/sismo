@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Status is what a check found about a channel.
@@ -138,6 +140,25 @@ var (
 	reTitle = regexp.MustCompile(`<meta name="title" content="([^"]*)"`)
 )
 
+// titleLen is the most runes a stream title keeps: third-party text that
+// reaches an assistant.
+const titleLen = 200
+
+// cleanTitle turns control characters into spaces and cuts the title to
+// titleLen runes.
+func cleanTitle(s string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if r := []rune(s); len(r) > titleLen {
+		s = string(r[:titleLen]) + "…"
+	}
+	return s
+}
+
 // parse reads a channel's /live page. When the channel streams, the page is
 // the live video's watch page: its details say isLive (or isLiveNow) and not
 // isUpcoming (a stream only scheduled). When it does not, YouTube shows the
@@ -158,7 +179,7 @@ func parse(page []byte) (Status, error) {
 	}
 	st.VideoID = string(m[1])
 	if t := reTitle.FindSubmatch(page); t != nil {
-		st.Title = html.UnescapeString(string(t[1]))
+		st.Title = cleanTitle(html.UnescapeString(string(t[1])))
 	}
 	st.Embeddable = bytes.Contains(page, []byte(`"playableInEmbed":true`))
 	return st, nil

@@ -24,6 +24,25 @@ func cleanText(s string) string {
 // summaryLen is the most runes a summary keeps.
 const summaryLen = 400
 
+// titleLen is the most runes a title keeps: a headline, not a page of text
+// a third party would hand to the assistant reading sismo.
+const titleLen = 300
+
+// maxURL is the longest article URL kept; longer ones are dropped.
+const maxURL = 2048
+
+// cleanTitle collapses the white space and control characters of a title
+// and cuts it to titleLen runes.
+func cleanTitle(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == utf8.RuneError {
+			return ' '
+		}
+		return r
+	}, s)
+	return truncate(strings.TrimSpace(spaceRe.ReplaceAllString(s, " ")), titleLen)
+}
+
 // truncate cuts s to at most n runes, at a word boundary, with an ellipsis.
 func truncate(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {

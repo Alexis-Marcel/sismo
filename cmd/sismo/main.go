@@ -279,7 +279,7 @@ func secret(name string) (string, error) {
 // serveHTTP serves h on addr until ctx ends, then waits (5 seconds at most)
 // for the requests in flight, so that the store outlives them.
 func serveHTTP(ctx context.Context, addr string, h http.Handler) error {
-	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 	select {
@@ -301,15 +301,30 @@ func serveHTTP(ctx context.Context, addr string, h http.Handler) error {
 // GET /healthz without the token; the page (ui, may be nil) takes the rest.
 func handler(token string, server *mcp.Server, ui http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", web.RequireBearer(token, mcp.NewStreamableHTTPHandler(
+	mux.Handle("/mcp", web.RequireBearer(token, limitBody(mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},
-	)))
+	))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	if ui != nil {
 		mux.Handle("/", ui)
 	}
 	return mux
+}
+
+// maxRequest caps an MCP request body: a tool call is a few hundred bytes.
+const maxRequest = 1 << 20
+
+// limitBody refuses request bodies over maxRequest.
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > maxRequest {
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // envBool reads a yes/no variable: 1, true, yes or on mean yes.

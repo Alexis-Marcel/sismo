@@ -94,7 +94,7 @@ func feedArticles(items []feedItem, f Feed, origin string, max int, now time.Tim
 			break
 		}
 		url := Canonical(it.Link)
-		if it.Title == "" || !strings.HasPrefix(url, "http") {
+		if it.Title == "" || !strings.HasPrefix(url, "http") || len(url) > maxURL {
 			continue
 		}
 		pub := it.Published
@@ -111,7 +111,7 @@ func feedArticles(items []feedItem, f Feed, origin string, max int, now time.Tim
 		}
 		arts = append(arts, model.Article{
 			URL:       url,
-			Title:     stripOutlet(it.Title, dom),
+			Title:     cleanTitle(stripOutlet(it.Title, dom)),
 			Summary:   truncate(it.Summary, summaryLen),
 			Source:    dom,
 			Country:   country,

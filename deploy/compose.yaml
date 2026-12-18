@@ -1,6 +1,6 @@
 # sismo with a local embedding model (Ollama), for a home server or a NAS.
 #
-#   openssl rand -hex 32 > mcp_token && chmod 644 mcp_token
+#   (umask 077; openssl rand -hex 32 > mcp_token) && sudo chown 65532:65532 mcp_token
 #   docker compose up -d
 #
 # Over HTTP sismo serves MCP statelessly: a client such as Eriphe hears no notification and
@@ -103,7 +103,8 @@ services:
 
 secrets:
   # A file secret keeps its host permissions: it must be readable by uid 65532, the user
-  # sismo runs as (chmod 644, or chown 65532).
+  # sismo runs as. Prefer chown 65532 with mode 600; chmod 644 works but lets every
+  # local user of the host read the token.
   mcp_token:
     file: ${MCP_TOKEN_PATH:-./mcp_token}
 

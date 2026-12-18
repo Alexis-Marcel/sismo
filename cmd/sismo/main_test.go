@@ -265,3 +265,21 @@ func TestServeOnly(t *testing.T) {
 		t.Fatal("SISMO_SERVE_ONLY=yes not read")
 	}
 }
+
+// An MCP request over maxRequest is refused before the server reads it.
+func TestHTTPRequestTooLarge(t *testing.T) {
+	srv := mcpserver.New(mcpserver.Options{Store: &fakeStore{}, Version: "test"})
+	ts := httptest.NewServer(handler("s3cret", srv.MCP(), nil))
+	defer ts.Close()
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(strings.Repeat("x", maxRequest+1)))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d, want 413", res.StatusCode)
+	}
+}
