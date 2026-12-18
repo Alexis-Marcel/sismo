@@ -167,7 +167,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"world_compare", "world_event", "world_events", "world_search", "world_status"}; !slices.Equal(names, want) {
+	if want := []string{"world_compare", "world_event", "world_events", "world_live", "world_search", "world_status"}; !slices.Equal(names, want) {
 		t.Fatalf("tools %v", names)
 	}
 	if ins := c.cs.InitializeResult().Instructions; !strings.Contains(ins, "world_events") {
