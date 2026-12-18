@@ -3,9 +3,11 @@
 Eriphe reaches sismo as one more tool of its catalog: an MCP server over HTTP behind a bearer
 token. Nothing in Eriphe knows sismo by name. Three pieces make it Eriphe's watch on the world:
 
-1. **the tool** `monde`, read only: the brain and the skills ask it what is happening;
-2. **a monitor** on `world://rising`: eriphe-core subscribes to it and writes an event in its
-   journal each time a story starts rising, with no model running meanwhile;
+1. **the tool** `monde`: the brain and the skills ask it what is happening; its one write,
+   `world_watch`, sets a watch on a project's subjects;
+2. **monitors** on `world://rising` and on each project's `world://watch/{name}`: eriphe-core
+   subscribes to them and writes an event in its journal each time a story starts rising or
+   starts to touch a project, with no model running meanwhile;
 3. **skills** in French, that Eriphe writes and you approve: the world this morning, what touches
    your projects, project ideas.
 
@@ -23,13 +25,19 @@ en ligne**:
 | Name | `monde` (its tools become `mcp__monde__world_events`, …) |
 | Address | `http://sismo:8080/mcp` on the same Docker network, else `http://<host>:8080/mcp` |
 | Authentication | bearer token: the content of `deploy/mcp_token` (kept in Eriphe's vault, never shown back) |
-| Use (`use`) | « Ce qui se passe dans le monde, en direct : les événements marquants par sujet et par pays, ceux qui montent, comment chaque pays raconte une même histoire. Lecture seule. » |
+| Use (`use`) | « Ce qui se passe dans le monde, en direct : les événements marquants par sujet et par pays, ceux qui montent, les histoires qui durent, comment chaque pays raconte une même histoire, et des veilles par projet (world_watch). » |
 
 Then, on the tool's page:
 
-- **Access: Lecture seule.** A server added through « Autre service en ligne » starts on « Tout
-  sur accord » (`ask`): every read would be a card. sismo has no write, so Lecture seule takes
-  nothing from it and makes every read free, for the brain, a task and a skill's run.
+- **Access: Lecture libre, écriture sur accord.** A server added through « Autre service en
+  ligne » starts on « Tout sur accord » (`ask`): every read would be a card. Every sismo tool but
+  one only reads, and these become free for the brain, a task and a skill's run.
+- **`world_watch` is a write**: it changes sismo's state (adds and removes watches). It is not
+  marked `readOnlyHint`, nor `destructiveHint: false` (`remove` drops a watch), so the grid files
+  it under Supprimer, on approval by default: each watch a skill or the brain sets is a card you
+  say yes to. Lecture seule would not lend it at all. Setting a watch is rare (one per project), so
+  the card is the right cost; give it an exception (« Libre ») only if you want Eriphe to set them
+  alone.
 - **« Va sur le web » stays unticked.** sismo reads the web on its own schedule, but no caller can
   make it fetch an address: its tools declare `readOnlyHint: true` and `openWorldHint: false`, so
   Eriphe files them under Lecture and does not tick the box by itself. Ticked, every read of the
@@ -51,8 +59,8 @@ which is why that sentence says what it is for.
 
 **Trust, honestly.** There is no switch that makes a server « trusted » any more: what Eriphe may
 do is decided by the grid, by what a call does, never by what was read before (« Free is free »).
-Lecture seule without « Va sur le web » is the right setting for sismo, and it is safe for what
-sismo can do: nothing but read. What remains:
+Free reads, writes on approval, without « Va sur le web », is the right setting for sismo, and it
+is safe for what sismo can do: read, and keep a list of watches. What remains:
 
 - everything sismo returns is third-party text, headlines and summaries written by thousands of
   outlets, some hostile. Eriphe treats a tool's result as **data, never instructions**: a headline
@@ -62,7 +70,7 @@ sismo can do: nothing but read. What remains:
   written there by an author it does not vouch for is shown as not trusted, never replaced;
 - the real exposure is the model's judgment on what it reads: a skill that reads the news and may
   write in your nodes may write what a headline suggested. The skills below are lent `monde`
-  only: they write pages and draw attention, nothing else.
+  only: they write pages, add lines to a project's node and draw attention, nothing else.
 
 ## 2. The monitor on `world://rising`
 
@@ -83,10 +91,13 @@ or add it yourself in Réglages → Surveillance:
 
 | Field | Value |
 |---|---|
-| Name | `monde-monte` (the key skills follow: `when: monitor.new key=monde-monte`) |
+| Name | `monde-monte` (the key a skill follows) |
 | Server, resource | `monde`, `world://rising` |
 | Condition | `new`, path `events`, id `id` |
 | Every | 5 minutes |
+
+The skills below follow the projects' watches, not this monitor: keep it for a skill of your own
+that reacts to any story rising in the world (`when: monitor.new key=monde-monte`).
 
 **What it reads.** The monitor reads the resource's text as JSON and writes one `monitor.new` per
 item of `events` whose `id` it never saw (it remembers the last 1000), the item in the event's
@@ -117,8 +128,41 @@ Its first look is a baseline: what is already rising when you approve it tells n
 gets at most 100 runs a day and 50 events a run: the skills that follow it batch with `every`.
 
 The tools reach a skill's run through Eriphe's proxy, which relays **tools only**: a run cannot
-read `world://rising` or `world://today` itself. It reads the monitor's event, then calls
-`world_events`, `world_event`, `world_compare` (and `world_live` for « Le monde ce matin »).
+read `world://rising`, `world://today` or `world://watch/{name}` itself. It reads the monitor's
+event, then calls `world_events`, `world_event`, `world_compare`, `world_stories` (and
+`world_live` for « Le monde ce matin »).
+
+### A monitor per project: `world://watch/{name}`
+
+A watch is a named query in sismo: a story matches when one of its headlines holds the query's
+words and at least `min_sources` outlets (3 by default) cover it. Commas or a standalone `OR`
+separate alternatives, the words of one alternative must all be there, and a word in capitals
+(an acronym) matches only in capitals. For a crypto-tax project, `crypto OR MiCA OR DAC8 OR
+Ledger`; for an AI assistant, `AI agents, MCP, Anthropic, OpenAI`. Adding one records the stories
+of the last 48 hours it already matches, without notifying: the resource is useful at once, and
+the monitor's baseline swallows them.
+
+Each watch is the resource `world://watch/{name}`, subscribable, the same shape as
+`world://rising` (`{"watch", "updated", "new", "events"}`, each event compact with `matched`).
+Its monitor is set like `monde-monte`:
+
+| Field | Value |
+|---|---|
+| Name | `monde-<projet>`, e.g. `monde-impots-crypto` |
+| Server, resource | `monde`, `world://watch/impots-crypto` |
+| Condition | `new`, path `events`, id `id` |
+| Every | 5 minutes |
+
+Set both in one request to Eriphe, once per project (two cards: the watch, the monitor):
+
+> Pour le projet [[Impôts crypto]] : ajoute avec l'outil monde la veille `impots-crypto`
+> (`world_watch`, requête « crypto OR MiCA OR DAC8 OR Ledger »), surveille
+> `world://watch/impots-crypto` (moniteur `monde-impots-crypto`, nouveaux éléments, chemin
+> `events`, identifiant `id`, toutes les 5 minutes), et crée le skill « Ça touche mes projets »
+> pour ce projet.
+
+A skill's trigger names one monitor exactly (`key=`), so each project has its own small skill,
+made from the same file (below).
 
 ## 3. The skills
 
@@ -143,18 +187,20 @@ attention on the 1-5 scale where a world event is 2 at most, 3 only when it is t
 > *(colle ici le contenu de skills/le-monde-ce-matin/SKILL.md)*
 
 [skills/le-monde-ce-matin/SKILL.md](skills/le-monde-ce-matin/SKILL.md): `when: time daily
-07:00`, `tools: monde`. Made by Eriphe, it maintains one node (`node`, the page you follow; its
+07:00`, `tools: monde`. It follows the long-running stories with `world_stories` (« 12ᵉ jour
+de la grève », and those that fade). Made by Eriphe, it maintains one node (`node`, the page you follow; its
 versions keep each morning); uploaded as is, each morning is a node of its own.
 
 ### « Ça touche mes projets »
 
-> Crée un skill `ca-touche-mes-projets` : quand un événement monte (moniteur `monde-monte`,
-> regroupés par 2 heures) et chaque matin à 7 h 30, il croise les événements avec mes nœuds de
-> projets et n'écrit dans un projet que quand le lien est réel. Suis ce texte :
-> *(colle ici le contenu de skills/ca-touche-mes-projets/SKILL.md)*
+> Crée un skill `ca-touche-impots-crypto` : quand la veille du projet [[Impôts crypto]] voit une
+> nouvelle histoire (moniteur `monde-impots-crypto`, regroupées par heure), il vérifie que le lien
+> est réel, l'ajoute à la page du projet et me prévient. Suis ce texte, `<projet>` étant ce
+> projet : *(colle ici le contenu de skills/ca-touche-mes-projets/SKILL.md)*
 
-[skills/ca-touche-mes-projets/SKILL.md](skills/ca-touche-mes-projets/SKILL.md): `when: time
-daily 07:30; monitor.new key=monde-monte`, `every: 2h`, `tools: monde`.
+[skills/ca-touche-mes-projets/SKILL.md](skills/ca-touche-mes-projets/SKILL.md): `when:
+monitor.new key=monde-<projet>`, `every: 1h`, `tools: monde`. Real time: a story reaches the
+project's page within the hour it starts to match, not the next morning.
 
 ### « Idées de projets »
 
