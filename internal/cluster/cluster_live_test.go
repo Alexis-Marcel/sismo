@@ -31,7 +31,7 @@ func TestClusterLive(t *testing.T) {
 	}
 	// Every arrival order of the quake headlines must give one event.
 	for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
-		st := newFakeStore()
+		st := newTestStore(t)
 		c := New(st, emb, Options{})
 		in := []model.Article{quake[order[0]], quake[order[1]], quake[order[2]], others[0], others[1]}
 		for i := range in {
@@ -41,8 +41,9 @@ func TestClusterLive(t *testing.T) {
 		if _, _, err := c.Add(context.Background(), arts); err != nil {
 			t.Fatal(err)
 		}
-		ev := func(i int) int64 { return st.articles[arts[i].ID].EventID }
-		for _, e := range st.events {
+		ev := func(i int) int64 { return st.eventOf(t, arts[i].Title) }
+		for i := range arts {
+			e := st.event(t, ev(i))
 			t.Logf("%v: event %d %q topic %s articles %d langs %v score %.2f", order, e.ID, e.Title, e.Topic, e.Articles, e.Langs, e.Score)
 		}
 		if ev(0) != ev(1) || ev(1) != ev(2) {

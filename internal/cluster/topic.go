@@ -86,22 +86,22 @@ func (c *Clusterer) nearestTopic(v []float32) string {
 // the topic it is closest to, and once more for its source's hint (a world
 // news feed hints "geopolitics" for a mudslide; the text says climate). Ties go to the prototype closest to the centroid (the only
 // guide for an event reloaded without its vectors).
-func (c *Clusterer) topic(s *state) string {
-	counts := maps.Clone(s.votes)
+func (c *Clusterer) topic(t *tally, centroid []float32) string {
+	counts := maps.Clone(t.votes)
 	if counts == nil {
 		counts = map[string]int{}
 	}
-	for t, n := range s.hints {
-		counts[t] += n
+	for h, n := range t.hints {
+		counts[h] += n
 	}
 	var cands []string
 	most := 0
-	for t, n := range counts {
+	for k, n := range counts {
 		switch {
 		case n > most:
-			most, cands = n, []string{t}
+			most, cands = n, []string{k}
 		case n == most:
-			cands = append(cands, t)
+			cands = append(cands, k)
 		}
 	}
 	if len(cands) == 1 {
@@ -112,13 +112,13 @@ func (c *Clusterer) topic(s *state) string {
 	}
 	slices.Sort(cands)
 	best, bestSim := "other", -2.0
-	for _, t := range cands {
-		p, ok := c.cprotos[t]
+	for _, k := range cands {
+		p, ok := c.cprotos[k]
 		if !ok {
 			continue
 		}
-		if sim := embed.Cosine(p, s.ev.Centroid); sim > bestSim {
-			best, bestSim = t, sim
+		if sim := embed.Cosine(p, centroid); sim > bestSim {
+			best, bestSim = k, sim
 		}
 	}
 	return best

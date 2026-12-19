@@ -2,97 +2,68 @@ package cluster
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"path/filepath"
 	"slices"
-	"sync"
-	"time"
+	"testing"
 
 	"github.com/Alexis-Marcel/sismo/internal/embed"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/store"
 )
 
-// fakeStore keeps events and articles in memory.
-type fakeStore struct {
-	mu       sync.Mutex
-	events   map[int64]model.Event
-	articles map[int64]model.Article
-	saves    int
+// testStore is the SQLite store in a temporary directory, with a reader to
+// look at what the clusterer wrote.
+type testStore struct {
+	*store.Store
+	db *sql.DB
 }
 
-func newFakeStore() *fakeStore {
-	return &fakeStore{events: map[int64]model.Event{}, articles: map[int64]model.Article{}}
-}
-
-func (f *fakeStore) AddArticles(_ context.Context, arts []model.Article) ([]model.Article, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := slices.Clone(arts)
-	for i := range out {
-		out[i].ID = int64(len(f.articles) + 1)
-		f.articles[out[i].ID] = out[i]
+func newTestStore(t testing.TB) *testStore {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sismo.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out, nil
-}
-
-func (f *fakeStore) SaveEvent(_ context.Context, e *model.Event) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if e.ID == 0 {
-		e.ID = int64(len(f.events) + 1)
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
 	}
-	f.saves++
-	c := *e
-	c.Centroid = slices.Clone(e.Centroid)
-	f.events[e.ID] = c
-	return nil
+	t.Cleanup(func() { db.Close(); st.Close() })
+	return &testStore{Store: st, db: db}
 }
 
-func (f *fakeStore) Assign(_ context.Context, articleID, eventID int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	a, ok := f.articles[articleID]
-	if !ok {
-		return fmt.Errorf("no article %d", articleID)
+// event returns a stored event.
+func (s *testStore) event(t testing.TB, id int64) model.Event {
+	t.Helper()
+	e, _, err := s.Event(context.Background(), id)
+	if err != nil {
+		t.Fatalf("event %d: %v", id, err)
 	}
-	a.EventID = eventID
-	f.articles[articleID] = a
-	return nil
+	return e
 }
 
-func (f *fakeStore) ActiveEvents(_ context.Context, since time.Time) ([]model.Event, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []model.Event
-	for _, e := range f.events {
-		if !e.LastSeen.Before(since) {
-			out = append(out, e)
-		}
+// eventOf returns the event of the article with that title.
+func (s *testStore) eventOf(t testing.TB, title string) int64 {
+	t.Helper()
+	var id int64
+	if err := s.db.QueryRow(`SELECT event_id FROM articles WHERE title = ?`, title).Scan(&id); err != nil {
+		t.Fatalf("no article %q: %v", title, err)
 	}
-	return out, nil
+	return id
 }
 
-func (f *fakeStore) Events(context.Context, model.EventQuery) ([]model.Event, error) {
-	return nil, nil
-}
-
-func (f *fakeStore) Event(_ context.Context, id int64) (model.Event, []model.Article, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var arts []model.Article
-	for _, a := range f.articles {
-		if a.EventID == id {
-			arts = append(arts, a)
-		}
+// indexed counts the events in the index.
+func (s *testStore) indexed(t testing.TB) int {
+	t.Helper()
+	n, err := s.IndexSize(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	slices.SortFunc(arts, func(a, b model.Article) int { return int(a.ID - b.ID) })
-	return f.events[id], arts, nil
+	return n
 }
-
-func (f *fakeStore) Search(context.Context, string, time.Time, int) ([]model.Article, error) {
-	return nil, nil
-}
-func (f *fakeStore) Prune(context.Context, time.Time) error { return nil }
-func (f *fakeStore) Close() error                           { return nil }
 
 // fakeEmbedder returns the vector registered for a text; topic descriptions
 // get one axis each (axes 0-10), stories use the axes after.

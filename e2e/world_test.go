@@ -177,7 +177,9 @@ func (w *world) rss(rw http.ResponseWriter, name string, phase int) {
 		}
 	case "late":
 		if phase >= 3 {
-			items = []item{{"Port strike paralyses Rotterdam as all dockers walk out", "Ships wait at anchor.", "https://late.example.org/port"}}
+			// In the first article's language, so as close to it as the
+			// same-language bar asks, restart or not.
+			items = []item{{"Port strike paralyses Rotterdam as all dockers walk out", "Dockers stopped work at Europe's largest port.", "https://late.example.org/port"}}
 		}
 	default:
 		if phase == 2 && strings.HasPrefix(name, "outlet") {

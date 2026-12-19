@@ -14,7 +14,7 @@ import (
 var t0 = time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
 
 type rig struct {
-	st  *fakeStore
+	st  *testStore
 	emb *fakeEmbedder
 	c   *Clusterer
 	now time.Time
@@ -22,7 +22,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{st: newFakeStore(), emb: newFakeEmbedder(), now: t0}
+	r := &rig{st: newTestStore(t), emb: newFakeEmbedder(), now: t0}
 	r.c = New(r.st, r.emb, Options{Threshold: 0.8, MergeThreshold: 0.95, Now: func() time.Time { return r.now }})
 	return r
 }
@@ -50,13 +50,7 @@ func (r *rig) art(title string, vec []float32, source, country, lang string, at 
 
 func (r *rig) eventOf(t *testing.T, title string) int64 {
 	t.Helper()
-	for _, a := range r.st.articles {
-		if a.Title == title {
-			return a.EventID
-		}
-	}
-	t.Fatalf("no article %q", title)
-	return 0
+	return r.st.eventOf(t, title)
 }
 
 func TestAssignAndNewEvent(t *testing.T) {
@@ -78,7 +72,7 @@ func TestAssignAndNewEvent(t *testing.T) {
 	if p := r.eventOf(t, "Apple unveils new iPhone"); p == q || p == 0 {
 		t.Fatalf("iPhone in event %d", p)
 	}
-	e := r.st.events[q]
+	e := r.st.event(t, q)
 	if e.Articles != 2 || e.Sources != 2 || !slices.Equal(e.Countries, []string{"FR", "JP"}) ||
 		!slices.Equal(e.Langs, []string{"fr", "ja"}) {
 		t.Fatalf("event %+v", e)
@@ -92,7 +86,7 @@ func TestAssignAndNewEvent(t *testing.T) {
 	if e.Topic != "climate" { // closest prototype (axis 6 is climate)
 		t.Fatalf("topic %q", e.Topic)
 	}
-	if p := r.st.events[r.eventOf(t, "Apple unveils new iPhone")]; p.Topic != "tech" {
+	if p := r.st.event(t, r.eventOf(t, "Apple unveils new iPhone")); p.Topic != "tech" {
 		t.Fatalf("iPhone topic %q", p.Topic)
 	}
 }
@@ -108,8 +102,8 @@ func TestEventLeavesAfterWindow(t *testing.T) {
 	if r.eventOf(t, "first") == r.eventOf(t, "second") {
 		t.Fatal("an expired event was joined")
 	}
-	if len(r.c.events) != 1 {
-		t.Fatalf("%d events in memory", len(r.c.events))
+	if n := r.st.indexed(t); n != 1 {
+		t.Fatalf("%d events in the index", n)
 	}
 }
 
@@ -121,7 +115,7 @@ func TestOneOutletRepeatingItself(t *testing.T) {
 		arts = append(arts, r.art(fmt.Sprintf("spam %d", i), v, "spam.example.org", "US", "en", t0.Add(time.Duration(i)*time.Minute)))
 	}
 	_, risen := r.add(t, arts...)
-	e := r.st.events[r.eventOf(t, "spam 0")]
+	e := r.st.event(t, r.eventOf(t, "spam 0"))
 	if e.Articles != 10 || e.Sources != 1 || e.Rising || len(risen) != 0 {
 		t.Fatalf("event %+v risen %d", e, len(risen))
 	}
@@ -187,7 +181,7 @@ func TestTopicHintVote(t *testing.T) {
 	a.Topics, b.Topics, c.Topics = []string{"ai"}, []string{"ai", "science"}, []string{"not-a-topic"}
 	r.add(t, a, b, c)
 	// Three articles read as tech, two hints say ai: the text wins.
-	if e := r.st.events[r.eventOf(t, "one")]; e.Topic != "tech" {
+	if e := r.st.event(t, r.eventOf(t, "one")); e.Topic != "tech" {
 		t.Fatalf("topic %q, want tech", e.Topic)
 	}
 }
@@ -221,7 +215,7 @@ func TestLoadContinuesEvents(t *testing.T) {
 	if r.eventOf(t, "after") != id || r.eventOf(t, "other") != id {
 		t.Fatal("restart lost the event")
 	}
-	if e := r.st.events[id]; e.Articles != 3 || e.Sources != 2 || len(e.Countries) != 2 {
+	if e := r.st.event(t, id); e.Articles != 3 || e.Sources != 2 || len(e.Countries) != 2 {
 		t.Fatalf("event %+v", e)
 	}
 }
@@ -261,7 +255,7 @@ func TestConcurrentAdd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if e := r.st.events[r.eventOf(t, "g0-0")]; e.Articles != 20 || e.Sources != 4 {
+	if e := r.st.event(t, r.eventOf(t, "g0-0")); e.Articles != 20 || e.Sources != 4 {
 		t.Fatalf("event %+v", e)
 	}
 }
@@ -301,7 +295,7 @@ func TestSameLanguageBar(t *testing.T) {
 }
 
 func TestSyndicatedCopiesCountOnce(t *testing.T) {
-	st := newFakeStore()
+	st := newTestStore(t)
 	c := New(st, embed.NewHash(256), Options{})
 	now := time.Now()
 	in := []model.Article{
@@ -342,18 +336,18 @@ func TestMergeSplitStory(t *testing.T) {
 	if !emptied {
 		t.Fatalf("the absorbed event was not saved empty: %+v", changed)
 	}
-	if e := r.st.events[ea]; e.Articles != 4 || e.Sources != 4 {
+	if e := r.st.event(t, ea); e.Articles != 4 || e.Sources != 4 {
 		t.Fatalf("kept event %+v", e)
 	}
-	if len(r.c.events) != 1 {
-		t.Fatalf("%d active events, want 1", len(r.c.events))
+	if n := r.st.indexed(t); n != 1 {
+		t.Fatalf("%d indexed events, want 1", n)
 	}
 }
 
 // The same wire headline run by outlets of several countries is a story
 // travelling: every outlet counts, and it rises.
 func TestWireHeadlineAcrossCountriesCounts(t *testing.T) {
-	st := newFakeStore()
+	st := newTestStore(t)
 	c := New(st, embed.NewHash(256), Options{})
 	now := time.Now()
 	var in []model.Article
@@ -397,24 +391,59 @@ func TestTwoMembersVouch(t *testing.T) {
 	}
 }
 
-// Memory stays bounded: lone events leave early, and past MaxActive the
-// least covered go.
-func TestExpireBoundsMemory(t *testing.T) {
-	now := time.Now()
-	c := &Clusterer{events: map[int64]*state{}, opts: Options{Window: 48 * time.Hour, LoneWindow: 6 * time.Hour, MaxActive: 2}}
-	add := func(id int64, age time.Duration, sources int) {
-		s := &state{ev: model.Event{ID: id, LastSeen: now.Add(-age)}, sources: map[string]bool{}}
-		for i := range sources {
-			s.sources[string(rune('a'+i))] = true
-		}
-		c.events[id] = s
+// The index stays bounded: lone events leave it early, the others after the
+// window.
+func TestLoneEventsLeaveIndex(t *testing.T) {
+	r := newRig(t)
+	r.add(t, r.art("lone", mix(11, 1), "a.example.org", "FR", "fr", t0))
+	r.add(t, r.art("wide", mix(12, 1), "b.example.org", "FR", "fr", t0), r.art("wide 2", mix(12, 1), "c.example.org", "DE", "de", t0))
+	if n := r.st.indexed(t); n != 2 {
+		t.Fatalf("%d indexed, want 2", n)
 	}
-	add(1, 7*time.Hour, 1) // lone, too old
-	add(2, 7*time.Hour, 3)
-	add(3, time.Hour, 1)
-	add(4, time.Hour, 2)
-	c.expire(now)
-	if len(c.events) != 2 || c.events[2] == nil || c.events[4] == nil {
-		t.Fatalf("kept %v", c.events)
+	r.now = t0.Add(7 * time.Hour)
+	if _, err := r.c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.st.indexed(t); n != 1 {
+		t.Fatalf("%d indexed after 7 hours, want 1", n)
+	}
+	// The lone event is gone from the index, not from the store.
+	if e := r.st.event(t, r.eventOf(t, "lone")); e.Articles != 1 {
+		t.Fatalf("lone event %+v", e)
+	}
+	r.now = t0.Add(49 * time.Hour)
+	if _, err := r.c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.st.indexed(t); n != 0 {
+		t.Fatalf("%d indexed after the window", n)
+	}
+}
+
+// A database from before the index: Load builds the index from the active
+// events' centroids, and the events go on.
+func TestLoadRebuildsIndex(t *testing.T) {
+	r := newRig(t)
+	v := mix(11, 1)
+	r.add(t, r.art("before", v, "a.example.org", "FR", "fr", t0), r.art("before 2", v, "c.example.org", "IT", "it", t0))
+	id := r.eventOf(t, "before")
+	if err := r.st.DropIndex(context.Background(), []int64{id}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = t0.Add(time.Hour)
+	c2 := New(r.st, r.emb, Options{Threshold: 0.8, Now: func() time.Time { return r.now }})
+	if err := c2.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.st.indexed(t); n != 1 {
+		t.Fatalf("%d indexed after Load, want 1", n)
+	}
+	r.c = c2
+	r.add(t, r.art("after", v, "b.example.org", "DE", "de", r.now))
+	if r.eventOf(t, "after") != id {
+		t.Fatal("the rebuilt index lost the event")
+	}
+	if e := r.st.event(t, id); e.Articles != 3 || e.Sources != 3 {
+		t.Fatalf("event %+v", e)
 	}
 }
