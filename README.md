@@ -67,6 +67,7 @@ RSS, HN, arXiv  dedupe       model (Ollama   clustering     countries,    told t
    subscribers of `world://watch/{name}`.
 
 News is pruned after the retention period: sismo keeps the world's recent memory, not an archive.
+The database holds the state, so memory stays flat whatever the volume ([docs/design.md](docs/design.md)).
 
 **Nothing is lost while the model is away.** An article is stored before it is embedded; one the
 embedder could not take stays in the database, in no event, and the backlog is drained every

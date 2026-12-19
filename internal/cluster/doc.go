@@ -10,6 +10,11 @@
 // that cosine similarity reaches Options.Threshold; otherwise it opens a new
 // event. An event stays active while it has been seen within Options.Window.
 //
+// The clusterer keeps no event in memory: the store holds article vectors and
+// an index of the active events, and a batch reads only the events its
+// articles may join, found by one scan of the index's centroid sketches (see
+// index.go and docs/design.md). Memory stays the same whatever the volume.
+//
 // For each event the clusterer keeps the distinct outlets, outlet countries,
 // languages and places, picks a representative headline, guesses a topic and
 // computes a score (see Score) and whether the event is rising (see
