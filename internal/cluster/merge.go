@@ -30,21 +30,39 @@ const DefaultMergeThreshold = 0.85
 // counts as active, is never listed and is pruned first.
 var emptied = time.Unix(0, 0).UTC()
 
-// mergeTouched merges each touched event with any active event whose centroid
-// reaches the merge threshold, into the older (smaller ID) one. It returns
-// the events that took others in and those emptied.
-func (c *Clusterer) mergeTouched(ctx context.Context, touched map[int64]*state) (gone []*state, err error) {
-	ids := slices.Sorted(maps.Keys(touched)) // a stable order, for reproducible merges
+// mergeTouched merges each touched event of two articles or more with any
+// indexed event of two articles or more whose centroid reaches the merge
+// threshold, into the older (smaller ID) one. Candidates come from one scan
+// of the index and from the batch itself. It returns the events emptied.
+func (c *Clusterer) mergeTouched(ctx context.Context, b *batch, now time.Time) (gone []*state, err error) {
+	ids := slices.Sorted(maps.Keys(b.touched)) // a stable order, for reproducible merges
+	qs := map[int64]*query{}
+	var scan []*query
 	for _, id := range ids {
-		s := touched[id]
-		if s == nil || s.ev.Articles < 2 {
-			continue
+		if s := b.touched[id]; s.indexed && s.ev.Articles >= 2 {
+			q := &query{sketch: sketch(s.ev.Centroid), cut: cutFor(c.opts.MergeThreshold), skip: id}
+			qs[id] = q
+			scan = append(scan, q)
 		}
-		if c.events[id] != s {
-			continue // already merged away, or not kept
+	}
+	if err := c.scan(ctx, scan, now.Add(-c.opts.Window), 2); err != nil {
+		return nil, fmt.Errorf("cluster: scan index: %w", err)
+	}
+	dropped := map[int64]bool{}
+	for _, id := range ids {
+		s := b.touched[id]
+		if s == nil || !s.indexed || s.ev.Articles < 2 {
+			continue // merged away, or not open to merges
+		}
+		var found []int64
+		for _, f := range qs[id].found {
+			found = append(found, f.id)
 		}
 		for {
-			o := c.closest(s)
+			o, err := c.closest(ctx, b, s, found, dropped)
+			if err != nil {
+				return gone, err
+			}
 			if o == nil {
 				break
 			}
@@ -56,54 +74,85 @@ func (c *Clusterer) mergeTouched(ctx context.Context, touched map[int64]*state) 
 				return gone, err
 			}
 			gone = append(gone, drop)
-			delete(touched, drop.ev.ID)
-			touched[keep.ev.ID] = keep
+			dropped[drop.ev.ID] = true
+			delete(b.touched, drop.ev.ID)
+			delete(b.near, drop.ev.ID)
+			b.touched[keep.ev.ID] = keep
+			if q := qs[drop.ev.ID]; q != nil {
+				for _, f := range q.found {
+					found = append(found, f.id)
+				}
+			}
 			s = keep
 		}
 	}
 	return gone, nil
 }
 
-// closest is the active event other than s whose centroid reaches the merge
-// threshold, the most similar; nil if none.
-func (c *Clusterer) closest(s *state) *state {
+// closest is the event other than s, of two articles or more, whose centroid
+// reaches the merge threshold, the most similar; nil if none. It looks among
+// the batch's events and the found ones, read from the store if needed.
+func (c *Clusterer) closest(ctx context.Context, b *batch, s *state, found []int64, dropped map[int64]bool) (*state, error) {
 	var best *state
 	bestSim := c.opts.MergeThreshold
-	for _, o := range c.events {
-		if o == s || o.ev.Articles < 2 {
-			continue
+	try := func(o *state) {
+		if o == s || dropped[o.ev.ID] || !o.indexed || o.ev.Articles < 2 {
+			return
 		}
 		if fastDot(s.ev.Centroid, o.ev.Centroid) < bestSim-dotSlack {
-			continue // far below the bar: the exact product cannot reach it
+			return // far below the bar: the exact product cannot reach it
 		}
 		if sim := dot(s.ev.Centroid, o.ev.Centroid); sim >= bestSim {
 			best, bestSim = o, sim
 		}
 	}
-	return best
+	for _, id := range slices.Sorted(maps.Keys(b.touched)) {
+		try(b.touched[id])
+	}
+	var missing []int64
+	for _, id := range found {
+		switch {
+		case dropped[id] || b.touched[id] != nil:
+		case b.near[id] != nil:
+			try(b.near[id])
+		default:
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		xs, err := c.st.Indexed(ctx, missing)
+		if err != nil {
+			return nil, fmt.Errorf("cluster: merge: %w", err)
+		}
+		for _, x := range xs {
+			o := fromIndex(x)
+			try(o)
+			if best == o {
+				b.near[o.ev.ID] = o
+			}
+		}
+	}
+	return best, nil
 }
 
-// absorb moves drop's articles and memory into keep, and empties drop in the
-// store (it cannot be deleted there).
+// absorb moves drop's articles into keep, and empties drop in the store (it
+// cannot be deleted there) and takes it out of the index.
 func (c *Clusterer) absorb(ctx context.Context, keep, drop *state) error {
-	_, arts, err := c.st.Event(ctx, drop.ev.ID)
-	if err != nil {
+	if err := c.st.MoveArticles(ctx, drop.ev.ID, keep.ev.ID); err != nil {
 		return fmt.Errorf("cluster: merge: %w", err)
 	}
-	for _, a := range arts {
-		if err := c.st.Assign(ctx, a.ID, keep.ev.ID); err != nil {
-			return fmt.Errorf("cluster: merge: %w", err)
+	if len(keep.ev.Centroid) == len(drop.ev.Centroid) {
+		sum := make([]float64, len(keep.ev.Centroid))
+		var n float64
+		for i := range sum {
+			sum[i] = float64(keep.ev.Centroid[i])*keep.norm + float64(drop.ev.Centroid[i])*drop.norm
+			n += sum[i] * sum[i]
 		}
-	}
-	if len(keep.sum) == len(drop.sum) {
-		for i, x := range drop.sum {
-			keep.sum[i] += x
-		}
-		cen := make([]float32, len(keep.sum))
-		for i, x := range keep.sum {
+		cen := make([]float32, len(sum))
+		for i, x := range sum {
 			cen[i] = float32(x)
 		}
-		keep.ev.Centroid = embed.Normalize(cen)
+		keep.ev.Centroid, keep.norm = embed.Normalize(cen), math.Sqrt(n)
 	}
 	keep.ev.Articles += drop.ev.Articles
 	if drop.ev.FirstSeen.Before(keep.ev.FirstSeen) {
@@ -112,57 +161,45 @@ func (c *Clusterer) absorb(ctx context.Context, keep, drop *state) error {
 	if drop.ev.LastSeen.After(keep.ev.LastSeen) {
 		keep.ev.LastSeen = drop.ev.LastSeen
 	}
-	for k, v := range drop.copies {
-		if _, ok := keep.copies[k]; !ok {
-			keep.copies[k] = v
+	// drop's headline competes with keep's.
+	if drop.ev.Title != "" {
+		h := candidate{id: drop.titleID, title: drop.ev.Title}
+		if drop.titleID != 0 {
+			vs, err := c.st.Vectors(ctx, []int64{drop.titleID})
+			if err != nil {
+				return fmt.Errorf("cluster: merge: %w", err)
+			}
+			if m, ok := vs[drop.titleID]; ok {
+				h.vec, h.lang = m.Vec, m.Lang
+			}
 		}
+		keep.heads = append(keep.heads, h)
 	}
-	for _, m := range []struct{ to, from map[string]bool }{
-		{keep.sources, drop.sources}, {keep.countries, drop.countries}, {keep.langs, drop.langs},
-	} {
-		for k := range m.from {
-			m.to[k] = true
-		}
-	}
-	for _, m := range []struct{ to, from map[string]int }{
-		{keep.places, drop.places}, {keep.hints, drop.hints}, {keep.votes, drop.votes},
-	} {
-		for k, n := range m.from {
-			m.to[k] += n
-		}
-	}
-	keep.arrivals = append(keep.arrivals, drop.arrivals...)
-	keep.titles = append(keep.titles, drop.titles...)
-	if room := maxMembers - len(keep.members); room > 0 {
-		keep.members = append(keep.members, drop.members[:min(room, len(drop.members))]...)
-	}
+	keep.heads = append(keep.heads, drop.heads...)
+	keep.loaded, keep.members = false, nil // its members are read again if needed
 
-	delete(c.events, drop.ev.ID)
 	drop.ev.Articles, drop.ev.Sources, drop.ev.Score, drop.ev.Velocity, drop.ev.Rising = 0, 0, 0, 0, false
 	drop.ev.FirstSeen, drop.ev.LastSeen = emptied, emptied
+	drop.indexed = false
 	if err := c.st.SaveEvent(ctx, &drop.ev); err != nil {
+		return fmt.Errorf("cluster: merge: %w", err)
+	}
+	if err := c.st.DropIndex(ctx, []int64{drop.ev.ID}); err != nil {
 		return fmt.Errorf("cluster: merge: %w", err)
 	}
 	return nil
 }
 
-// Cohesion is how tightly an active event's articles agree: the mean cosine
-// of its members with its centroid (the length of their mean vector), 1 for a
-// single article. ok is false for an event not in memory.
+// Cohesion is how tightly an indexed event's articles agree: the mean cosine
+// of its members with its centroid (the length of their mean vector), 1 for
+// a single article. ok is false for an event not in the index.
 func (c *Clusterer) Cohesion(id int64) (coh float64, ok bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s := c.events[id]
-	if s == nil || s.ev.Articles == 0 {
+	if c.st == nil {
 		return 0, false
 	}
-	return cohesion(s), true
-}
-
-func cohesion(s *state) float64 {
-	var n float64
-	for _, x := range s.sum {
-		n += x * x
+	xs, err := c.st.Indexed(context.Background(), []int64{id})
+	if err != nil || len(xs) == 0 || xs[0].Event.Articles == 0 {
+		return 0, false
 	}
-	return math.Sqrt(n) / float64(s.ev.Articles)
+	return xs[0].Entry.Norm / float64(xs[0].Event.Articles), true
 }

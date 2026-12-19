@@ -1,12 +1,16 @@
 package cluster
 
 import (
+	"context"
+	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/Alexis-Marcel/sismo/internal/embed"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/store"
 )
 
 func randUnit(r *rand.Rand, n int) []float32 {
@@ -29,64 +33,105 @@ func TestFastDotWithinSlack(t *testing.T) {
 	}
 }
 
-// nearestScan is nearest without the fast skip: the plain scan it must match.
-func nearestScanIDs(c *Clusterer, v []float32, now time.Time) (int64, float64) {
-	var best int64
-	bestSim := c.opts.Threshold
-	for _, s := range c.events {
-		if sim := dot(v, s.ev.Centroid); sim >= bestSim && (best == 0 || sim > bestSim || s.ev.ID < best) {
-			best, bestSim = s.ev.ID, sim
-		}
-	}
-	return best, bestSim
-}
-
-func benchClusterer(n int) (*Clusterer, *rand.Rand) {
+// indexRandom indexes n events of random 384-dimension centroids and returns
+// the clusterer and the centroids.
+func indexRandom(t testing.TB, n int) (*Clusterer, [][]float32) {
+	t.Helper()
+	st := newTestStore(t)
+	c := New(st, newFakeEmbedder(), Options{Threshold: 0.65, MergeThreshold: 0.85, Now: func() time.Time { return t0 }})
 	r := rand.New(rand.NewPCG(3, 4))
-	c := New(newFakeStore(), newFakeEmbedder(), Options{Threshold: 0.8, MergeThreshold: 0.95, Now: func() time.Time { return t0 }})
-	for i := range n {
-		cen := randUnit(r, 384)
-		c.events[int64(i+1)] = &state{ev: model.Event{ID: int64(i + 1), Centroid: cen, LastSeen: t0}}
-	}
-	return c, r
-}
-
-func TestNearestMatchesPlainScan(t *testing.T) {
-	c, r := benchClusterer(500)
-	for i := range 500 {
-		var v []float32
-		if i%2 == 0 {
-			// close to an event, so the bar is reached
-			s := c.events[int64(r.IntN(500)+1)]
-			v = make([]float32, 384)
-			noise := randUnit(r, 384)
-			for j := range v {
-				v[j] = s.ev.Centroid[j] + 0.4*noise[j]
+	ctx := context.Background()
+	cens := make([][]float32, n)
+	err := st.Batch(ctx, func(ctx context.Context) error {
+		var es []store.IndexEntry
+		for i := range cens {
+			cens[i] = randUnit(r, 384)
+			e := model.Event{Title: "e", Centroid: cens[i], FirstSeen: t0, LastSeen: t0, Articles: 2, Sources: 2}
+			if err := st.SaveEvent(ctx, &e); err != nil {
+				return err
 			}
-			v = embed.Normalize(v)
-		} else {
-			v = randUnit(r, 384)
+			es = append(es, store.IndexEntry{EventID: e.ID, LastSeen: t0, Articles: 2, Norm: 2, Sketch: sketch(cens[i])})
 		}
-		want, _ := nearestScanIDs(c, v, t0)
-		got := c.nearest(v, "", t0)
-		var gotID int64
-		if got != nil {
-			gotID = got.ev.ID
+		return st.SaveIndex(ctx, es)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, cens
+}
+
+// near returns a unit vector at cosine about sim of v.
+func near(r *rand.Rand, v []float32, sim float64) []float32 {
+	noise := randUnit(r, len(v))
+	// Make noise orthogonal to v, then mix.
+	d := dot(noise, v)
+	for i := range noise {
+		noise[i] -= float32(d) * v[i]
+	}
+	noise = embed.Normalize(noise)
+	out := make([]float32, len(v))
+	s := math.Sqrt(1 - sim*sim)
+	for i := range out {
+		out[i] = float32(sim)*v[i] + float32(s)*noise[i]
+	}
+	return embed.Normalize(out)
+}
+
+// The index scan finds the event a plain scan of every centroid finds, for
+// queries at the bar and above.
+func TestScanFindsNearest(t *testing.T) {
+	c, cens := indexRandom(t, 3000)
+	r := rand.New(rand.NewPCG(5, 6))
+	var qs []*query
+	var want []int64
+	for range 600 {
+		j := r.IntN(len(cens))
+		v := near(r, cens[j], 0.66+0.3*r.Float64())
+		qs = append(qs, &query{sketch: sketch(v), cut: cutFor(c.opts.Threshold)})
+		want = append(want, int64(j+1))
+	}
+	if err := c.scan(context.Background(), qs, t0.Add(-time.Hour), 1); err != nil {
+		t.Fatal(err)
+	}
+	var missed, found int
+	for i, q := range qs {
+		found += len(q.found)
+		if !slices.ContainsFunc(q.found, func(s scored) bool { return s.id == want[i] }) {
+			missed++
 		}
-		if gotID != want {
-			t.Fatalf("query %d: nearest %d, plain scan %d", i, gotID, want)
-		}
+	}
+	if missed > 0 {
+		t.Fatalf("the scan missed %d of %d events at the bar or above", missed, len(qs))
+	}
+	// Random events are far: few candidates are read per query.
+	if avg := float64(found) / float64(len(qs)); avg > 6 {
+		t.Fatalf("%.1f candidates per query", avg)
 	}
 }
 
-func BenchmarkNearest(b *testing.B) {
-	c, r := benchClusterer(5000)
-	qs := make([][]float32, 64)
-	for i := range qs {
-		qs[i] = randUnit(r, 384)
+func TestCutFor(t *testing.T) {
+	if c := cutFor(0.65); c < 90 || c > 105 {
+		t.Fatalf("cut at 0.65: %d", c)
 	}
-	b.ResetTimer()
-	for i := 0; b.Loop(); i++ {
-		c.nearest(qs[i%len(qs)], "", t0)
+	if cutFor(0.85) >= cutFor(0.65) {
+		t.Fatal("a higher bar must cut closer")
+	}
+	a := sketch(randUnit(rand.New(rand.NewPCG(1, 1)), 384))
+	if hamming(a, a) != 0 || hamming(a, nil) != sketchBits {
+		t.Fatal("hamming")
+	}
+}
+
+func BenchmarkScan(b *testing.B) {
+	c, _ := indexRandom(b, 20000)
+	r := rand.New(rand.NewPCG(7, 8))
+	qs := make([]*query, 500)
+	for b.Loop() {
+		for i := range qs {
+			qs[i] = &query{sketch: sketch(randUnit(r, 384)), cut: cutFor(0.65)}
+		}
+		if err := c.scan(context.Background(), qs, t0.Add(-time.Hour), 1); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

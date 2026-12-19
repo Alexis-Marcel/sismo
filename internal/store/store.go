@@ -39,7 +39,7 @@ type Store struct {
 var _ model.Store = (*Store)(nil)
 
 // schemaVersion is stored in PRAGMA user_version; bump it with a migration.
-const schemaVersion = 2
+const schemaVersion = 3
 
 var migrations = []string{
 	// 0 -> 1
@@ -111,6 +111,29 @@ CREATE INDEX articles_country_event ON articles(country, event_id, source);
 DROP INDEX articles_event;
 CREATE INDEX articles_event_published ON articles(event_id, published);
 ANALYZE;
+`,
+	// 2 -> 3: the clusterer's state lives here, not in memory (see cluster.go
+	// in this package). Existing articles keep no vector (they were never
+	// stored); the index is rebuilt from the active events' centroids by the
+	// clusterer's Load.
+	`
+CREATE TABLE article_vectors (
+	article_id INTEGER PRIMARY KEY,
+	topic      TEXT NOT NULL DEFAULT '',
+	vec        BLOB NOT NULL
+);
+CREATE TABLE event_index (
+	event_id  INTEGER PRIMARY KEY,
+	last_seen INTEGER NOT NULL,
+	lone      INTEGER NOT NULL DEFAULT 0,
+	articles  INTEGER NOT NULL DEFAULT 0,
+	norm      REAL NOT NULL DEFAULT 0,
+	seed_id   INTEGER NOT NULL DEFAULT 0,
+	seed_lang TEXT NOT NULL DEFAULT '',
+	title_id  INTEGER NOT NULL DEFAULT 0,
+	sketch    BLOB NOT NULL
+);
+CREATE INDEX event_index_last_seen ON event_index(last_seen);
 `,
 }
 
@@ -435,8 +458,15 @@ func (s *Store) Prune(ctx context.Context, before time.Time) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE last_seen < ?`, t); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM articles WHERE fetched < ?
-			AND (event_id = 0 OR event_id NOT IN (SELECT id FROM events))`, t)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM articles WHERE fetched < ?
+			AND (event_id = 0 OR event_id NOT IN (SELECT id FROM events))`, t); err != nil {
+			return err
+		}
+		// The clusterer's state of what is gone goes with it.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM article_vectors WHERE article_id NOT IN (SELECT id FROM articles)`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM event_index WHERE event_id NOT IN (SELECT id FROM events)`)
 		return err
 	})
 	if err != nil || s.batchOf(ctx) != nil {
