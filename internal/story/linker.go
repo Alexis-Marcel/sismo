@@ -102,7 +102,13 @@ func (s *line) add(v []float32, places []string) {
 func (l *Linker) Link(ctx context.Context) (int, error) {
 	o := l.o
 	now := o.Now()
-	evs, err := o.Store.ActiveEvents(ctx, now.Add(-o.Window))
+	var evs []model.Event
+	var err error
+	if c, ok := o.Store.(coveredLister); ok { // only the covered events leave the database
+		evs, err = c.CoveredEvents(ctx, now.Add(-o.Window), o.MinSources)
+	} else {
+		evs, err = o.Store.ActiveEvents(ctx, now.Add(-o.Window))
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -208,4 +214,10 @@ func (s *line) near(places []string) bool {
 		}
 	}
 	return false
+}
+
+// coveredLister is a store that can select by coverage in SQL, so a link
+// pass reads a few thousand centroids, not every active event's.
+type coveredLister interface {
+	CoveredEvents(ctx context.Context, since time.Time, minSources int) ([]model.Event, error)
 }

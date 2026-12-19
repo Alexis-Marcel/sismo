@@ -517,3 +517,17 @@ func TestActiveEventsSkipsOldLoneOnes(t *testing.T) {
 		t.Fatalf("got %v %+v", err, act)
 	}
 }
+
+func TestCoveredEvents(t *testing.T) {
+	s, _ := open(t)
+	now := time.Now()
+	for _, e := range []model.Event{{Title: "a", LastSeen: now, Sources: 1}, {Title: "b", LastSeen: now, Sources: 4}} {
+		if err := s.SaveEvent(ctx, &e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.CoveredEvents(ctx, now.Add(-time.Hour), 3)
+	if err != nil || len(got) != 1 || got[0].Title != "b" {
+		t.Fatalf("%v %+v", err, got)
+	}
+}

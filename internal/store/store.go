@@ -326,6 +326,13 @@ func (s *Store) ActiveEvents(ctx context.Context, since time.Time) ([]model.Even
 		ORDER BY sources DESC, last_seen DESC LIMIT ?`, ms(since), (6 * time.Hour).Milliseconds(), MaxActive)
 }
 
+// CoveredEvents returns the events seen since then that at least minSources
+// outlets covered, centroids included, the most covered first.
+func (s *Store) CoveredEvents(ctx context.Context, since time.Time, minSources int) ([]model.Event, error) {
+	return s.queryEvents(ctx, true, `SELECT `+eventCols+`, centroid FROM events
+		WHERE last_seen >= ? AND sources >= ? ORDER BY sources DESC LIMIT ?`, ms(since), minSources, MaxActive)
+}
+
 // Events returns the events the query selects, the highest score first.
 // Centroids are left out.
 func (s *Store) Events(ctx context.Context, q model.EventQuery) ([]model.Event, error) {
