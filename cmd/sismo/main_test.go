@@ -100,7 +100,7 @@ func wireFakes(t *testing.T) *fakeStore {
 // A first fetch marks nothing rising: every story is only new to us.
 func TestOnce(t *testing.T) {
 	st := wireFakes(t)
-	cfg := Config{DB: filepath.Join(t.TempDir(), "data", "sismo.db"), Transport: "stdio", Once: true, Sources: []string{"hn"}, Retention: time.Hour}
+	cfg := Config{DB: filepath.Join(t.TempDir(), "data", "sismo.db"), Transport: "stdio", Once: true, Sources: []string{"hn"}, Retention: time.Hour, EmbedURL: "http://embed.example.org"}
 	var out bytes.Buffer
 	if err := run(context.Background(), cfg, &out); err != nil {
 		t.Fatal(err)
@@ -316,5 +316,67 @@ func TestPublicKeepsMCPPrivate(t *testing.T) {
 	res, err = http.Post(ts.URL+"/mcp", "application/json", strings.NewReader("{}"))
 	if err != nil || res.StatusCode != http.StatusUnauthorized {
 		t.Fatal(res.StatusCode, err)
+	}
+}
+
+// Without an embedding model nothing is grouped and GDELT is left out, unless
+// SISMO_GDELT_WITHOUT_MODEL asks for it.
+func TestNoModel(t *testing.T) {
+	wireFakes(t)
+	newSources = func(Config) ([]model.Source, error) {
+		return []model.Source{fakeSource{"gdelt"}, fakeSource{"rss"}}, nil
+	}
+	newClusterer = func(model.Store, model.Embedder, Config) Clusterer {
+		t.Fatal("a clusterer without a model")
+		return nil
+	}
+	for _, keep := range []bool{false, true} {
+		cfg := Config{DB: filepath.Join(t.TempDir(), "sismo.db"), GDELTWithoutModel: keep}
+		eng, _, waker, err := build(context.Background(), cfg, &fakeStore{})
+		if err != nil || waker != nil {
+			t.Fatal(err, waker)
+		}
+		eng.Once(context.Background())
+		var names []string
+		for _, s := range eng.Status().Sources {
+			names = append(names, s.Name)
+		}
+		want := "rss"
+		if keep {
+			want = "gdelt,rss"
+		}
+		if strings.Join(names, ",") != want || eng.Status().Embedder != "none" {
+			t.Fatalf("keep %t: sources %v, %+v", keep, names, eng.Status())
+		}
+	}
+}
+
+func TestWakeConfig(t *testing.T) {
+	tok := filepath.Join(t.TempDir(), "tok")
+	os.WriteFile(tok, []byte("s3\n"), 0o600)
+	t.Setenv("SISMO_EMBED_URL", "http://192.0.2.10:11434")
+	t.Setenv("SISMO_WAKE_MAC", "00:11:22:33:44:55")
+	t.Setenv("SISMO_WAKE_URL", "http://hook.example.org/wake")
+	t.Setenv("SISMO_WAKE_TOKEN_FILE", tok)
+	t.Setenv("SISMO_WAKE_AT", "06:00,18:30")
+	t.Setenv("SISMO_WAKE_EVERY", "2h")
+	t.Setenv("SISMO_WAKE_QUEUE", "500")
+	t.Setenv("SISMO_GDELT_BUDGET", "1000")
+	cfg, err := configFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.wakes() || cfg.WakeToken != "s3" || len(cfg.WakeAt) != 2 || cfg.WakeAt[1].String() != "18:30" ||
+		cfg.WakeEvery != 2*time.Hour || cfg.WakeQueue != 500 || cfg.GDELTBudget != 1000 {
+		t.Fatalf("%+v", cfg)
+	}
+	wireFakes(t)
+	cfg.DB = filepath.Join(t.TempDir(), "sismo.db")
+	if _, _, waker, err := build(context.Background(), cfg, &fakeStore{}); err != nil || waker == nil {
+		t.Fatalf("waker %v, %v", waker, err)
+	}
+	t.Setenv("SISMO_WAKE_AT", "noon")
+	if _, err := configFromEnv(); err == nil {
+		t.Fatal("bad wake time accepted")
 	}
 }

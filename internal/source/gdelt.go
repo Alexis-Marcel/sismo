@@ -36,6 +36,10 @@ const (
 	gdeltPlaces = 5
 )
 
+// DefaultGDELTBudget is how many articles one GDELT fetch keeps at most, of
+// the ~5000 a 15-minute slot brings over both streams.
+const DefaultGDELTBudget = 2000
+
 // GKG columns (GDELT 2.0 Global Knowledge Graph, tab-separated).
 const (
 	gkgDate        = 1
@@ -85,7 +89,9 @@ func (g *GDELT) Name() string { return "gdelt" }
 func (g *GDELT) Interval() time.Duration { return gdeltSlot }
 
 // Fetch implements model.Source: it reads the GKG files published since the
-// last fetch, both streams. It fails only when both streams fail.
+// last fetch, both streams, and keeps a sample of them within its budget (see
+// WithGDELTBudget), diverse in outlet countries and outlets. It fails only
+// when both streams fail.
 func (g *GDELT) Fetch(ctx context.Context) ([]model.Article, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -98,6 +104,11 @@ func (g *GDELT) Fetch(ctx context.Context) ([]model.Article, error) {
 			errs = append(errs, err)
 		}
 	}
+	budget := g.opts.budget
+	if budget <= 0 {
+		budget = DefaultGDELTBudget
+	}
+	arts = sample(arts, budget)
 	if len(errs) == len(g.feeds) {
 		return arts, errors.Join(errs...)
 	}
@@ -355,4 +366,66 @@ func junkTitle(title, dom string) bool {
 		return short && tail != strings.ToLower(tail) && tail == strings.ToUpper(tail)
 	}
 	return false
+}
+
+// sample keeps at most n articles, taken in turns over the outlet countries
+// (sorted) and, within each, in turns over its outlets, so the few outlets
+// that publish the most do not crowd the others out. Deterministic; the
+// articles kept stay in their order.
+func sample(arts []model.Article, n int) []model.Article {
+	if len(arts) <= n {
+		return arts
+	}
+	type bucket struct {
+		doms  []string
+		byDom map[string][]int
+		next  int
+	}
+	buckets := map[string]*bucket{}
+	var countries []string
+	for i, a := range arts {
+		b := buckets[a.Country]
+		if b == nil {
+			b = &bucket{byDom: map[string][]int{}}
+			buckets[a.Country] = b
+			countries = append(countries, a.Country)
+		}
+		if _, ok := b.byDom[a.Source]; !ok {
+			b.doms = append(b.doms, a.Source)
+		}
+		b.byDom[a.Source] = append(b.byDom[a.Source], i)
+	}
+	sort.Strings(countries)
+	for _, b := range buckets {
+		sort.Strings(b.doms)
+	}
+	kept := make([]int, 0, n)
+	for len(kept) < n {
+		took := false
+		for _, c := range countries {
+			if len(kept) == n {
+				break
+			}
+			b := buckets[c]
+			for range b.doms {
+				d := b.doms[b.next]
+				b.next = (b.next + 1) % len(b.doms)
+				if q := b.byDom[d]; len(q) > 0 {
+					kept = append(kept, q[0])
+					b.byDom[d] = q[1:]
+					took = true
+					break
+				}
+			}
+		}
+		if !took {
+			break
+		}
+	}
+	sort.Ints(kept)
+	out := make([]model.Article, len(kept))
+	for i, k := range kept {
+		out[i] = arts[k]
+	}
+	return out
 }

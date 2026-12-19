@@ -17,6 +17,7 @@ type options struct {
 	version string
 	log     *slog.Logger
 	now     func() time.Time
+	budget  int // GDELT: articles kept per fetch
 }
 
 // WithHTTPClient makes the source use hc for its requests.
@@ -33,6 +34,10 @@ func WithVersion(v string) Option { return func(o *options) { o.version = v } }
 // WithLogger makes the source log the feeds it could not read.
 func WithLogger(l *slog.Logger) Option { return func(o *options) { o.log = l } }
 
+// WithGDELTBudget caps the articles one GDELT fetch returns (DefaultGDELTBudget
+// when n <= 0); other sources ignore it.
+func WithGDELTBudget(n int) Option { return func(o *options) { o.budget = n } }
+
 // withClock replaces time.Now, for tests.
 func withClock(now func() time.Time) Option { return func(o *options) { o.now = now } }
 
@@ -45,11 +50,11 @@ func buildOptions(defaultBase string, opts []Option) options {
 }
 
 // Defaults returns every source, ready to use: GDELT, the default RSS feeds,
-// Hacker News, arXiv and Wikipedia's current events.
-func Defaults(version string) []model.Source {
+// Hacker News, arXiv and Wikipedia's current events. opts go to GDELT.
+func Defaults(version string, opts ...Option) []model.Source {
 	v := WithVersion(version)
 	return []model.Source{
-		NewGDELT(v),
+		NewGDELT(append([]Option{v}, opts...)...),
 		NewRSS(DefaultFeeds(), v),
 		NewHN(v),
 		NewArxiv(v),

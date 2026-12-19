@@ -26,6 +26,7 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/model"
 	"github.com/Alexis-Marcel/sismo/internal/news"
 	"github.com/Alexis-Marcel/sismo/internal/story"
+	"github.com/Alexis-Marcel/sismo/internal/wake"
 	"github.com/Alexis-Marcel/sismo/internal/watch"
 	"github.com/Alexis-Marcel/sismo/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,7 +43,7 @@ type Config struct {
 	Token         string        // bearer token for http; empty: open to all who reach it
 	Once          bool          // fetch every source once, print the top stories and exit
 	ServeOnly     bool          // serve the database as it is: no source read, no embedder
-	EmbedURL      string        // OpenAI-compatible base URL; empty: the hash embedder
+	EmbedURL      string        // OpenAI-compatible base URL; empty: no model, stories not grouped
 	EmbedModel    string        // e.g. bge-m3
 	EmbedKey      string        // API key, may be empty
 	EmbedPrefix   string        // put before each text embedded (some models want "query: ")
@@ -53,7 +54,24 @@ type Config struct {
 	Public        bool          // the page and GET /api/* open to all, MCP still behind the token
 	TrustProxy    bool          // client addresses from CF-Connecting-IP / X-Forwarded-For
 	NoRobots      bool          // /robots.txt disallows every crawler
+
+	GDELTBudget       int  // articles one GDELT fetch keeps at most; 0: the source's default
+	GDELTWithoutModel bool // run GDELT even without an embedding model
+	QueueBatch        int  // articles clustered at a time; 0: the engine's default
+
+	// Waking the embedding machine (internal/wake); none when both
+	// WakeMAC and WakeURL are empty.
+	WakeMAC       string
+	WakeBroadcast string
+	WakeURL       string
+	WakeToken     string
+	WakeQueue     int
+	WakeEvery     time.Duration
+	WakeAt        []wake.Clock
 }
+
+// wakes says whether sismo wakes its embedding machine.
+func (c Config) wakes() bool { return c.EmbedURL != "" && (c.WakeMAC != "" || c.WakeURL != "") }
 
 // Clusterer groups articles into events; Load reads the active events back
 // from the store at start.
@@ -108,7 +126,7 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 		log.Printf("sismo %s: serving %s as it is, no source read", cfg.Version, cfg.DB)
 		return serve(ctx, cfg, mcpserver.New(mcpserver.Options{Store: st, Version: cfg.Version, Embedder: briefEmbedder(cfg)}), st)
 	}
-	eng, srv, err := build(ctx, cfg, st)
+	eng, srv, waker, err := build(ctx, cfg, st)
 	if err != nil {
 		return err
 	}
@@ -126,7 +144,14 @@ func run(ctx context.Context, cfg Config, stdout io.Writer) error {
 		}
 		close(linked)
 	}()
-	defer func() { cancel(); <-ran; <-linked }() // the engine and the linker stop before the store closes
+	woke := make(chan struct{})
+	go func() {
+		if waker != nil {
+			waker.Run(ctx)
+		}
+		close(woke)
+	}()
+	defer func() { cancel(); <-ran; <-linked; <-woke }() // the engine and the linker stop before the store closes
 	return serve(ctx, cfg, srv, st)
 }
 
@@ -157,34 +182,62 @@ func once(ctx context.Context, eng *engine.Engine, linker *story.Linker, st mode
 }
 
 // build makes the engine (sources, embedder, clusterer with its events
-// loaded) and the MCP server it tells when stories rise.
-func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mcpserver.Server, error) {
+// loaded), the MCP server it tells when stories rise, and the waker of the
+// embedding machine (nil when none). Without an embedding model nothing is
+// grouped, and GDELT is left out unless asked for.
+func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mcpserver.Server, *wake.Waker, error) {
 	all, err := newSources(cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	srcs, err := pickSources(all, cfg.Sources)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	var emb model.Embedder
+	var cl Clusterer
+	embName := "none"
 	if cfg.EmbedURL == "" {
-		log.Printf("warning: no SISMO_EMBED_URL, the hash embedder only groups near-identical headlines in one language")
-	}
-	emb := newEmbedder(cfg)
-	cl := newClusterer(st, emb, cfg)
-	if err := cl.Load(ctx); err != nil {
-		return nil, nil, fmt.Errorf("load events: %w", err)
+		log.Printf("warning: no SISMO_EMBED_URL: articles are stored and searchable, stories are not grouped")
+		if !cfg.GDELTWithoutModel {
+			if i := slices.IndexFunc(srcs, func(s model.Source) bool { return s.Name() == "gdelt" }); i >= 0 {
+				srcs = slices.Delete(srcs, i, i+1)
+				log.Printf("gdelt left out: without an embedding model its thousands of articles an hour are of no use (SISMO_GDELT_WITHOUT_MODEL=1 keeps it)")
+			}
+		}
+	} else {
+		emb = newEmbedder(cfg)
+		embName = emb.Name()
+		cl = newClusterer(st, emb, cfg)
+		if err := cl.Load(ctx); err != nil {
+			return nil, nil, nil, fmt.Errorf("load events: %w", err)
+		}
 	}
 	var eng *engine.Engine
-	srv := mcpserver.New(mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: cfg.Version, Embedder: emb})
+	var waker *wake.Waker
+	if cfg.wakes() {
+		waker, err = wake.New(wake.Options{MAC: cfg.WakeMAC, Broadcast: cfg.WakeBroadcast, URL: cfg.WakeURL, Token: cfg.WakeToken,
+			Queue: cfg.WakeQueue, Every: cfg.WakeEvery, At: cfg.WakeAt,
+			State: func() (int, bool) { s := eng.Status(); return s.Backlog, s.Embedder == "unavailable" }})
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	} else if cfg.WakeMAC != "" || cfg.WakeURL != "" {
+		log.Printf("warning: SISMO_WAKE_* set without SISMO_EMBED_URL: nothing to wake")
+	}
+	mo := mcpserver.Options{Store: st, Status: func() engine.Status { return eng.Status() }, Version: cfg.Version, Embedder: emb}
+	if waker != nil {
+		mo.Wake = waker.Last
+	}
+	srv := mcpserver.New(mo)
 	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: cl, OnRisen: srv.Risen, OnChanged: watchChanged(srv.Watches()), Retention: cfg.Retention,
-		StateFile: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".state.json"})
+		StateFile: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".state.json", Backlog: cfg.QueueBatch})
 	names := make([]string, len(srcs))
 	for i, s := range srcs {
 		names[i] = s.Name()
 	}
-	log.Printf("sismo %s: sources %s, embedder %s, db %s, retention %s", cfg.Version, strings.Join(names, ","), emb.Name(), cfg.DB, cfg.Retention)
-	return eng, srv, nil
+	log.Printf("sismo %s: sources %s, embedder %s, db %s, retention %s", cfg.Version, strings.Join(names, ","), embName, cfg.DB, cfg.Retention)
+	return eng, srv, waker, nil
 }
 
 // serve runs the MCP server on the transport until ctx ends; over http, the
@@ -232,6 +285,22 @@ func configFromEnv() (Config, error) {
 		}
 	}
 	cfg.TrustProxy = envBool("SISMO_TRUST_PROXY")
+	cfg.GDELTBudget = atoiOr(os.Getenv("SISMO_GDELT_BUDGET"), 0)
+	cfg.GDELTWithoutModel = envBool("SISMO_GDELT_WITHOUT_MODEL")
+	cfg.QueueBatch = atoiOr(os.Getenv("SISMO_QUEUE_BATCH"), 0)
+	cfg.WakeMAC, cfg.WakeBroadcast, cfg.WakeURL = os.Getenv("SISMO_WAKE_MAC"), os.Getenv("SISMO_WAKE_BROADCAST"), os.Getenv("SISMO_WAKE_URL")
+	if cfg.WakeToken, err = secret("SISMO_WAKE_TOKEN"); err != nil {
+		return cfg, err
+	}
+	cfg.WakeQueue = atoiOr(os.Getenv("SISMO_WAKE_QUEUE"), 0)
+	if v := os.Getenv("SISMO_WAKE_EVERY"); v != "" {
+		if cfg.WakeEvery, err = news.ParseDuration(v); err != nil {
+			return cfg, fmt.Errorf("SISMO_WAKE_EVERY: %w", err)
+		}
+	}
+	if cfg.WakeAt, err = wake.ParseTimes(os.Getenv("SISMO_WAKE_AT")); err != nil {
+		return cfg, fmt.Errorf("SISMO_WAKE_AT: %w", err)
+	}
 	cfg.NoRobots = strings.EqualFold(strings.TrimSpace(os.Getenv("SISMO_ROBOTS")), "deny")
 	if cfg.Retention, err = news.ParseDuration(env("SISMO_RETENTION", "14d")); err != nil {
 		return cfg, fmt.Errorf("SISMO_RETENTION: %w", err)
