@@ -53,7 +53,7 @@ distance between two sketches estimates the angle.
 
 Per batch, **one scan** of `event_index` (40-byte rows) compares every
 indexed sketch with the sketches of the batch's articles. For each article
-it keeps at most 32 events within a cut: the expected distance at the bar
+it keeps at most 64 events within a cut: the expected distance at the bar
 plus four standard deviations. At a cosine of 0.65 that is 99 bits of 256
 (mean 70, standard deviation 7), so an event at the bar or above is missed
 about once in 30,000. An unrelated event (cosine 0 to 0.3) sits at 100 to 128
@@ -107,7 +107,7 @@ The whole batch runs in one store transaction. The engine's batch joins it.
 ## What stays in memory
 
 - the batch: its articles and vectors, the states of the events it touches or
-  reads, and the scan's candidate lists (at most 32 per article);
+  reads, and the scan's candidate lists (at most 64 per article);
 - the language means (one vector per language);
 - the outlets' title frames (`affixes`, at most 200,000 keys);
 - the hyperplanes (256 × the dimension).
@@ -123,10 +123,21 @@ it in a step of its own. SQLite's page cache (16 MB per connection, 4
 connections) is allocated outside the Go heap.
 
 `internal/cluster/cmd/clustereval` replays a real day through the clusterer.
-On a day of 7,259 articles with the multilingual model, its top 25 events are
-identical before and after this change.
+On a real day (7,259 articles, the multilingual model) replayed in
+batches of 200 (`-batch 200`, so that most candidates come from the index,
+not the batch), both clusterers find 5,990 events, 517 of two articles or
+more. Among the top 200, the article, country and language counts and the
+cohesion of every event are the same; only the top event counts 25 outlets
+in place of 27, because the syndicated-copy rule is now applied in
+publication order rather than in arrival order. About a fifth of the
+headlines differ: the headline is now picked among the current one and the
+newcomers, not among the 24 best kept in memory. Raising the candidate cap
+from 64 to 256 changes nothing on that day.
+
+The scan costs about 0.1 s per batch of 500 articles against 20,000 indexed
+events (BenchmarkScan), so about 0.5 s against 100,000.
 
 ## Guard rails
 
 - The container keeps a memory limit as a safety net.
-- `world_status` shows the queue.
+- `world_status` shows the queue (`backlog`) and the embedder's state.

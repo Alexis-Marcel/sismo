@@ -34,7 +34,7 @@ const sketchBits = 256
 
 // maxCandidates bounds the events read for one article (or one event, for
 // the merge pass).
-const maxCandidates = 32
+const maxCandidates = 64
 
 // sketchSD is how many standard deviations above the mean distance at the
 // bar the cut sits.
