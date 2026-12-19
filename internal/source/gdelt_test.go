@@ -4,13 +4,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Alexis-Marcel/sismo/internal/model"
 )
 
 var fixedNow = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
@@ -242,5 +246,66 @@ func TestJunkTitle(t *testing.T) {
 		if got := junkTitle(c.title, c.dom); got != c.junk {
 			t.Errorf("junkTitle(%q, %q) = %v, want %v", c.title, c.dom, got, c.junk)
 		}
+	}
+}
+
+// A fetch over its budget keeps a sample that takes turns over outlet
+// countries and outlets, not the first rows.
+func TestGDELTSample(t *testing.T) {
+	var arts []model.Article
+	for i := range 100 { // one big French outlet first
+		arts = append(arts, model.Article{URL: fmt.Sprintf("https://big.example.org/%d", i), Source: "big.example.org", Country: "FR"})
+	}
+	for i := range 3 {
+		arts = append(arts, model.Article{URL: fmt.Sprintf("https://small.example.org/%d", i), Source: "small.example.org", Country: "FR"})
+		arts = append(arts, model.Article{URL: fmt.Sprintf("https://de.example.org/%d", i), Source: "de.example.org", Country: "DE"})
+		arts = append(arts, model.Article{URL: fmt.Sprintf("https://jp.example.org/%d", i), Source: "jp.example.org", Country: "JP"})
+	}
+	got := sample(arts, 9)
+	count := map[string]int{}
+	for _, a := range got {
+		count[a.Source]++
+	}
+	if len(got) != 9 || count["de.example.org"] != 3 || count["jp.example.org"] != 3 || count["big.example.org"] != 2 || count["small.example.org"] != 1 {
+		t.Fatalf("sample %v", count)
+	}
+	if again := sample(arts, 9); fmt.Sprint(again) != fmt.Sprint(got) {
+		t.Fatal("not deterministic")
+	}
+	if len(sample(arts, 1000)) != len(arts) {
+		t.Fatal("under budget: all kept")
+	}
+	idx := func(a model.Article) int {
+		return slices.IndexFunc(arts, func(b model.Article) bool { return b.URL == a.URL })
+	}
+	for i := 1; i < len(got); i++ {
+		if idx(got[i]) < idx(got[i-1]) {
+			t.Fatal("order not kept")
+		}
+	}
+}
+
+// A fetch keeps at most its budget, over both streams.
+func TestGDELTBudget(t *testing.T) {
+	s := &gdeltServer{
+		latest: "20261218104500",
+		avail: map[string][]byte{
+			"20261218104500.gkg.csv.zip":             zipFixture(t, "gkg-en.csv"),
+			"20261218104500.translation.gkg.csv.zip": zipFixture(t, "gkg-translation.csv"),
+		},
+		hits: map[string]int{},
+	}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	arts, err := NewGDELT(WithBaseURL(srv.URL), WithVersion("test"), WithGDELTBudget(20), clock()).Fetch(context.Background())
+	if err != nil || len(arts) != 20 {
+		t.Fatalf("%d articles, %v", len(arts), err)
+	}
+	countries := map[string]bool{}
+	for _, a := range arts {
+		countries[a.Country] = true
+	}
+	if len(countries) < 5 {
+		t.Fatalf("only %d outlet countries kept", len(countries))
 	}
 }

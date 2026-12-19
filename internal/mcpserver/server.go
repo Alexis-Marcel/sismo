@@ -9,6 +9,7 @@ import (
 
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/model"
+	"github.com/Alexis-Marcel/sismo/internal/wake"
 	"github.com/Alexis-Marcel/sismo/internal/watch"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,6 +23,9 @@ type Options struct {
 	// Embedder matches world_brief's free-text interests by meaning; nil
 	// matches them by topic and title words only.
 	Embedder model.Embedder
+	// Wake is the last wake of the embedding machine, for world_status; nil
+	// when sismo wakes none.
+	Wake func() wake.Last
 }
 
 // Server is sismo's MCP server.
@@ -31,6 +35,7 @@ type Server struct {
 	status func() engine.Status
 	now    func() time.Time
 	emb    model.Embedder
+	wake   func() wake.Last
 
 	mu     sync.Mutex
 	risen  time.Time // when an event last started to rise
@@ -60,7 +65,7 @@ func New(o Options) *Server {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	s := &Server{st: o.Store, status: o.Status, now: o.Now, emb: o.Embedder}
+	s := &Server{st: o.Store, status: o.Status, now: o.Now, emb: o.Embedder, wake: o.Wake}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "sismo", Title: "sismo, the world's seismograph", Version: o.Version}, &mcp.ServerOptions{
 		Instructions:       instructions,
 		SubscribeHandler:   func(context.Context, *mcp.SubscribeRequest) error { return nil },

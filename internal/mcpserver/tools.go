@@ -10,6 +10,7 @@ import (
 
 	"github.com/Alexis-Marcel/sismo/internal/model"
 	"github.com/Alexis-Marcel/sismo/internal/store"
+	"github.com/Alexis-Marcel/sismo/internal/wake"
 )
 
 // --- Inputs and outputs ---
@@ -25,8 +26,12 @@ type eventsIn struct {
 }
 type eventsOut struct {
 	Since  string `json:"since"`
-	Events any    `json:"events"` // []eventBrief, or []eventOut with detail
+	Events any    `json:"events"`         // []eventBrief, or []eventOut with detail
+	Note   string `json:"note,omitempty"` // why there may be none
 }
+
+// noModel is said when sismo runs without an embedding model.
+const noModel = "no embedding model: stories are not grouped; articles are stored, use world_search"
 
 type idIn struct {
 	ID int64 `json:"id" jsonschema:"event id"`
@@ -85,8 +90,14 @@ type statusOut struct {
 	Risen     int         `json:"events_risen"`
 	LastPrune string      `json:"last_prune,omitempty"`
 	Today     int         `json:"events_24h"`
-	Backlog   int         `json:"backlog,omitempty"`
+	Backlog   int         `json:"backlog,omitempty"` // the queue: articles waiting to be grouped
+	Skipped   int         `json:"skipped,omitempty"` // in no event, too old to be grouped
+	DrainRate float64     `json:"drain_per_min,omitempty"`
+	Embedder  string      `json:"embedder,omitempty"` // none, up, unavailable or failing
 	Cluster   string      `json:"cluster_error,omitempty"`
+	HeapMB    float64     `json:"heap_mb,omitempty"`
+	Wake      *wake.Last  `json:"last_wake,omitempty"`
+	Note      string      `json:"note,omitempty"`
 }
 
 // --- Tools ---
@@ -117,7 +128,11 @@ func (s *Server) addTools() {
 			if err != nil {
 				return eventsOut{}, err
 			}
-			return eventsOut{Since: stamp(since), Events: evs}, nil
+			out := eventsOut{Since: stamp(since), Events: evs}
+			if s.status != nil && s.status().Embedder == "none" {
+				out.Note = noModel
+			}
+			return out, nil
 		})
 
 	tool(s, "world_event", "One story",
@@ -168,6 +183,7 @@ func (s *Server) addTools() {
 
 	tool(s, "world_status", "sismo's state",
 		"sismo's own state: each source (how often it is read, when last, its last error, articles read and stored since start), "+
+			"the queue of articles waiting to be grouped (backlog, drain_per_min), the embedder (up, unavailable, failing or none), the last wake of its machine, "+
 			"the totals since start, and how many stories were seen in the last 24 hours. Use it when results look thin or stale.",
 		func(ctx context.Context, _ struct{}) (statusOut, error) {
 			now := s.now()
@@ -180,6 +196,16 @@ func (s *Server) addTools() {
 				}
 				out.Fetched, out.New, out.Changed, out.Risen, out.LastPrune = st.Fetched, st.New, st.Changed, st.Risen, stamp(st.Pruned)
 				out.Backlog, out.Cluster = st.Backlog, st.ClusterError
+				out.Skipped, out.DrainRate, out.Embedder = st.Skipped, st.DrainRate, st.Embedder
+				out.HeapMB = float64(st.HeapBytes*10>>20) / 10
+				if st.Embedder == "none" {
+					out.Note = noModel
+				}
+			}
+			if s.wake != nil {
+				if l := s.wake(); !l.At.IsZero() {
+					out.Wake = &l
+				}
 			}
 			n, err := s.countEvents(ctx, now.Add(-24*time.Hour))
 			if err != nil {

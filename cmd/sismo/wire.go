@@ -26,8 +26,9 @@ var (
 		return s, nil
 	}
 	newSources = func(cfg Config) ([]model.Source, error) {
+		budget := source.WithGDELTBudget(cfg.GDELTBudget)
 		if cfg.FeedsFile == "" {
-			return source.Defaults(cfg.Version), nil
+			return source.Defaults(cfg.Version, budget), nil
 		}
 		b, err := os.ReadFile(cfg.FeedsFile)
 		if err != nil {
@@ -38,18 +39,20 @@ var (
 			return nil, fmt.Errorf("SISMO_FEEDS_FILE %s: %w", cfg.FeedsFile, err)
 		}
 		v := source.WithVersion(cfg.Version)
-		return []model.Source{source.NewGDELT(v), source.NewRSS(feeds, v), source.NewHN(v), source.NewArxiv(v)}, nil
+		return []model.Source{source.NewGDELT(v, budget), source.NewRSS(feeds, v), source.NewHN(v), source.NewArxiv(v)}, nil
 	}
 	newEmbedder = func(cfg Config) model.Embedder {
-		if cfg.EmbedURL == "" {
-			return embed.NewHash(512)
-		}
 		var opts []embed.Option
 		if cfg.EmbedParallel > 0 {
 			opts = append(opts, embed.WithParallel(cfg.EmbedParallel))
 		}
 		if cfg.EmbedPrefix != "" {
 			opts = append(opts, embed.WithPrefix(cfg.EmbedPrefix))
+		}
+		if cfg.wakes() {
+			// A machine just woken is found within half a minute, not ten:
+			// a PC woken without anyone at it may sleep again after two.
+			opts = append(opts, embed.WithBreaker(15*time.Second, 30*time.Second))
 		}
 		return embed.NewHTTP(cfg.EmbedURL, cfg.EmbedModel, cfg.EmbedKey, &http.Client{Timeout: 5 * time.Minute}, opts...)
 	}

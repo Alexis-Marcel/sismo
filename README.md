@@ -157,11 +157,18 @@ cacheable for a CDN, and summaries never leave: headlines and links only. Put it
 | `SISMO_TRANSPORT` (`MCP_TRANSPORT`), `-transport` | `stdio` (`http` in the image) | `stdio` or `http` |
 | `SISMO_ADDR` (`MCP_ADDR`), `-addr` | `:8080` | the HTTP address: MCP at `/mcp`, `GET /healthz` without the token |
 | `SISMO_DB`, `-db` | `./data/sismo.db` (`/data/sismo.db` in the image) | the SQLite file; its folder is made if missing |
-| `SISMO_EMBED_URL` | | base URL of an OpenAI-compatible embeddings API, to which `/v1/embeddings` is added (`http://ollama:11434`, `https://api.openai.com`). Without it, a hash embedder: it runs, but stories no longer cross languages |
+| `SISMO_EMBED_URL` | | base URL of an OpenAI-compatible embeddings API, to which `/v1/embeddings` is added (`http://ollama:11434`, `https://api.openai.com`). Without it, no model: articles are stored and searchable (`world_search`), stories are not grouped (`world_events` says so) and GDELT is left out |
 | `SISMO_EMBED_MODEL` | | the embedding model, a multilingual one (`sismo-embed` in the compose file: `paraphrase-multilingual` with its threads capped) |
 | `SISMO_EMBED_KEY`, `SISMO_EMBED_KEY_FILE` | | the API's key, when it needs one (the file wins) |
 | `SISMO_EMBED_PREFIX` | | a text put before each title, for the models trained with one (e5: `query: `) |
 | `SISMO_EMBED_PARALLEL` | `2` | embedding requests in flight at once |
+| `SISMO_QUEUE_BATCH` | `500` | articles embedded and grouped at a time, from a fetch or from the queue on disk |
+| `SISMO_GDELT_BUDGET` | `2000` | articles one GDELT pass keeps at most (of about 5,000), taken in turns over outlet countries and outlets |
+| `SISMO_GDELT_WITHOUT_MODEL` | | `1`: read GDELT even without an embedding model |
+| `SISMO_WAKE_MAC`, `SISMO_WAKE_BROADCAST` | `255.255.255.255:9` | wake the embedding machine with a Wake-on-LAN packet ([docs/embedding-hardware.md](docs/embedding-hardware.md#a-pc-woken-on-demand)) |
+| `SISMO_WAKE_URL`, `SISMO_WAKE_TOKEN`, `SISMO_WAKE_TOKEN_FILE` | | or with an HTTP POST to a hook (Home Assistant, a smart plug), with a bearer token if set |
+| `SISMO_WAKE_QUEUE`, `SISMO_WAKE_EVERY` | `2000`, `3h` | wake it when this many articles wait and it does not answer, at most once per period |
+| `SISMO_WAKE_AT` | | and at these times of day, by commas (`06:00,12:00,18:00`, local time: `TZ`) |
 | `SISMO_SOURCES` | all | the sources to run, by commas: `gdelt,rss,hn,arxiv` |
 | `SISMO_FEEDS_FILE` | built-in list | a JSON list of feeds replacing the built-in ones |
 | `MCP_TOKEN`, `MCP_TOKEN_FILE` | | the bearer token HTTP requires (the file wins). Without one, sismo warns that anyone who reaches it can use it, and `/mcp` keeps the MCP SDK's guard against DNS rebinding (a request reaching it on a loopback address must name `localhost` as its host), so a web page cannot reach a local sismo; with one, the token is the guard |
@@ -201,7 +208,8 @@ The compose file says how to use an API (OpenAI, Mistral) instead of the sidecar
 each GDELT pass. A CPU with AVX2 keeps up (about 25-50 a second on an Apple M2 Pro CPU in Docker);
 an entry NAS on an Intel Celeron or Pentium Silver (no AVX2) is about 100 times too slow, whatever
 the model. There, use an embedding API, or point `SISMO_EMBED_URL` at an Ollama serving the same
-model on another machine of the LAN: while it sleeps, the articles wait in the backlog.
+model on another machine of the LAN: while it sleeps, the articles wait in a queue on disk, and
+sismo can wake it.
 Measurements, models compared and costs: [docs/embedding-hardware.md](docs/embedding-hardware.md).
 
 Alone, with an API:

@@ -18,6 +18,10 @@
 # - sismo: about 100-200 MB of RAM, one core at most during a pass; the database grows to a
 #   few hundred MB with the default retention.
 #
+# Another machine's Ollama instead of the sidecar (a PC with a GPU, woken by sismo when there is
+# work): delete the ollama services and the depends_on below, set SISMO_EMBED_URL to it and
+# SISMO_WAKE_MAC or SISMO_WAKE_URL (docs/embedding-hardware.md, "A PC woken on demand").
+#
 # An API instead of the sidecar: delete the ollama and ollama-pull services and the
 # depends_on below, then set in .env (or here) an OpenAI-compatible /v1/embeddings
 # endpoint (sismo adds /v1/embeddings to the base URL):
@@ -42,7 +46,8 @@ services:
     environment:
       SISMO_TRANSPORT: http
       SISMO_DB: /data/sismo.db
-      SISMO_EMBED_URL: ${SISMO_EMBED_URL:-http://ollama:11434}
+      # Set but empty (SISMO_EMBED_URL= in .env): no model, stories not grouped.
+      SISMO_EMBED_URL: ${SISMO_EMBED_URL-http://ollama:11434}
       SISMO_EMBED_MODEL: ${SISMO_EMBED_MODEL:-sismo-embed}
       # Passed on only when set (in .env or the shell): README, Configuration.
       SISMO_EMBED_KEY:
@@ -51,6 +56,19 @@ services:
       SISMO_SOURCES:
       SISMO_FEEDS_FILE:
       SISMO_RETENTION:
+      SISMO_QUEUE_BATCH:
+      SISMO_GDELT_BUDGET:
+      SISMO_GDELT_WITHOUT_MODEL:
+      # Waking an embedding machine that sleeps (docs/embedding-hardware.md): a Wake-on-LAN
+      # packet needs network_mode: host or a directed broadcast the host forwards; the
+      # HTTP hook works from any network.
+      SISMO_WAKE_MAC:
+      SISMO_WAKE_BROADCAST:
+      SISMO_WAKE_URL:
+      SISMO_WAKE_TOKEN_FILE:
+      SISMO_WAKE_QUEUE:
+      SISMO_WAKE_EVERY:
+      SISMO_WAKE_AT:
       MCP_TOKEN_FILE: /run/secrets/mcp_token
       TZ: ${TZ:-UTC}
       # Memory: the Go heap aims below this, under the hard limit further down.

@@ -13,6 +13,7 @@ import (
 	"github.com/Alexis-Marcel/sismo/internal/engine"
 	"github.com/Alexis-Marcel/sismo/internal/model"
 	"github.com/Alexis-Marcel/sismo/internal/store"
+	"github.com/Alexis-Marcel/sismo/internal/wake"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -432,5 +433,41 @@ func TestWorldEventMergedInStore(t *testing.T) {
 	var out eventOut
 	if msg := c.call("world_event", map[string]any{"id": e.ID}, &out); !strings.Contains(msg, "merged into another") {
 		t.Fatalf("merged event: %q", msg)
+	}
+}
+
+// Without an embedding model, world_events and world_status say stories are
+// not grouped; world_status shows the queue, the embedder, the heap and the
+// last wake.
+func TestStatusNoModel(t *testing.T) {
+	status := func() engine.Status {
+		return engine.Status{Sources: []engine.SourceStatus{}, Backlog: 12, Skipped: 3, DrainRate: 4.5, Embedder: "none", HeapBytes: 50 << 20}
+	}
+	woke := wake.Last{At: now, Reason: "queue 2000", Result: "ok"}
+	srv := New(Options{Store: world(), Status: status, Version: "test", Now: func() time.Time { return now }, Wake: func() wake.Last { return woke }})
+	ctx := context.Background()
+	stt, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.MCP().Connect(ctx, stt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	c := &client{t: t, cs: cs}
+	var st statusOut
+	if e := c.call("world_status", nil, &st); e != "" {
+		t.Fatal(e)
+	}
+	if st.Backlog != 12 || st.Skipped != 3 || st.DrainRate != 4.5 || st.Embedder != "none" || st.HeapMB != 50 ||
+		st.Wake == nil || st.Wake.Reason != "queue 2000" || !strings.Contains(st.Note, "not grouped") {
+		t.Fatalf("status %+v", st)
+	}
+	var evs eventsOut
+	if e := c.call("world_events", nil, &evs); e != "" || !strings.Contains(evs.Note, "no embedding model") {
+		t.Fatalf("events %s %+v", e, evs)
 	}
 }
