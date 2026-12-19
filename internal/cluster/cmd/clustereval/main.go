@@ -2,7 +2,8 @@
 // and prints the top events, to judge a change of the clusterer on real data.
 //
 // It reads the articles of -db (never writes to it), replays them in their
-// fetch order, one batch per fetch minute, through a new clusterer saving into
+// fetch order, one batch per fetch minute (at most -batch articles), through a
+// new clusterer saving into
 // a throwaway database, and prints the -top events by score. Embeddings come
 // from an OpenAI-compatible endpoint (Ollama) and are cached in -cache, so a
 // second run with the same texts costs nothing.
@@ -36,6 +37,9 @@ import (
 // opts are the clusterer options the flags set.
 var opts cluster.Options
 
+// batchSize is the -batch flag.
+var batchSize int
+
 func main() {
 	dbPath := flag.String("db", "", "sismo database to read the articles from (read only)")
 	url := flag.String("url", "http://localhost:11434", "embedding endpoint")
@@ -44,6 +48,7 @@ func main() {
 	last := flag.Int("last", 0, "only the most recently fetched articles (0: all)")
 	top := flag.Int("top", 25, "events to print")
 	members := flag.Int("members", 0, "also print the articles of the first n events")
+	flag.IntVar(&batchSize, "batch", 0, "articles per batch (0: one batch per fetch minute)")
 	flag.Float64Var(&opts.Threshold, "threshold", 0, "cluster.Options.Threshold (0: default)")
 	flag.Float64Var(&opts.MergeThreshold, "merge", 0, "cluster.Options.MergeThreshold (0: default)")
 	flag.Float64Var(&opts.SeedSlack, "slack", 0, "cluster.Options.SeedSlack (0: default)")
@@ -84,7 +89,7 @@ func run(ctx context.Context, dbPath, url, name, cachePath string, last, top, me
 	// One batch per fetch minute, as the engine clusters what each fetch brings.
 	for len(arts) > 0 {
 		n := 1
-		for n < len(arts) && arts[n].Fetched.Sub(arts[0].Fetched) < time.Minute {
+		for n < len(arts) && arts[n].Fetched.Sub(arts[0].Fetched) < time.Minute && (batchSize <= 0 || n < batchSize) {
 			n++
 		}
 		batch := arts[:n]
@@ -105,6 +110,16 @@ func run(ctx context.Context, dbPath, url, name, cachePath string, last, top, me
 	if err != nil {
 		return err
 	}
+	var multi, total int
+	if all, err := st.Events(ctx, model.EventQuery{Since: now.Add(-48 * time.Hour), Limit: 1 << 30}); err == nil {
+		for _, e := range all {
+			total++
+			if e.Articles >= 2 {
+				multi++
+			}
+		}
+	}
+	fmt.Printf("%d events, %d of two articles or more\n", total, multi)
 	fmt.Printf("%-3s %5s %4s %4s %4s %4s %4s  %-11s %s\n", "#", "SCORE", "ART", "SRC", "CTRY", "LANG", "COH", "TOPIC", "TITLE")
 	for i, e := range evs {
 		t := []rune(e.Title)
