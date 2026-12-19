@@ -183,6 +183,7 @@ func (s *Server) addTools() {
 
 	tool(s, "world_status", "sismo's state",
 		"sismo's own state: each source (how often it is read, when last, its last error, articles read and stored since start), "+
+			"the queue of articles waiting to be grouped (backlog, drain_per_min), the embedder (up, unavailable, failing or none), the last wake of its machine, "+
 			"the totals since start, and how many stories were seen in the last 24 hours. Use it when results look thin or stale.",
 		func(ctx context.Context, _ struct{}) (statusOut, error) {
 			now := s.now()
