@@ -70,6 +70,16 @@ type Config struct {
 	WakeAt        []wake.Clock
 }
 
+// backlogEvery is how often the queue is drained: every 20 seconds when
+// sismo wakes its embedding machine, so a woken PC is put to work before it
+// sleeps again; the engine's default otherwise.
+func backlogEvery(cfg Config) time.Duration {
+	if cfg.wakes() {
+		return 20 * time.Second
+	}
+	return 0
+}
+
 // wakes says whether sismo wakes its embedding machine.
 func (c Config) wakes() bool { return c.EmbedURL != "" && (c.WakeMAC != "" || c.WakeURL != "") }
 
@@ -231,7 +241,7 @@ func build(ctx context.Context, cfg Config, st model.Store) (*engine.Engine, *mc
 	}
 	srv := mcpserver.New(mo)
 	eng = engine.New(engine.Options{Sources: srcs, Store: st, Clusterer: cl, OnRisen: srv.Risen, OnChanged: watchChanged(srv.Watches()), Retention: cfg.Retention,
-		StateFile: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".state.json", Backlog: cfg.QueueBatch})
+		StateFile: strings.TrimSuffix(cfg.DB, filepath.Ext(cfg.DB)) + ".state.json", Backlog: cfg.QueueBatch, BacklogEvery: backlogEvery(cfg)})
 	names := make([]string, len(srcs))
 	for i, s := range srcs {
 		names[i] = s.Name()

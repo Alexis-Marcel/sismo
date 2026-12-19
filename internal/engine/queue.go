@@ -14,8 +14,8 @@ import (
 // the clusterer could not take (its embedder down or asleep, the process
 // stopped between storing and clustering, a fetch bigger than a batch). The
 // engine drains it in bounded batches, curated sources first, so nothing is
-// lost and nothing piles up in memory. Articles published before since are
-// not in the queue: skipped for good, they leave with the retention.
+// lost and nothing piles up in memory. Articles fetched before since are not
+// in the queue: skipped for good, they leave with the retention.
 type Queuer interface {
 	Queue(ctx context.Context, since time.Time, limit int) ([]model.Article, error)
 	CountQueue(ctx context.Context, since time.Time) (queued, skipped int, err error)

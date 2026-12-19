@@ -61,9 +61,9 @@ type Options struct {
 	// DrainBudget is how many queued articles one drain clusters at most
 	// before it lets the fetches in again: 10 batches when zero.
 	DrainBudget int
-	// Window is how old an article may be and still be clustered: one
-	// published earlier is skipped for good. 48 hours when zero (the
-	// clusterer's window).
+	// Window is how long an article may wait in the queue: one fetched
+	// earlier is skipped for good. 48 hours when zero (the clusterer's
+	// window).
 	Window time.Duration
 }
 
@@ -125,11 +125,11 @@ type Status struct {
 	Risen   int            `json:"events_risen"`
 	Pruned  time.Time      `json:"last_prune,omitzero"`
 	// Backlog is the queue: the articles stored but in no event yet,
-	// published inside the window, waiting for the clusterer (its embedder
+	// fetched inside the window, waiting for the clusterer (its embedder
 	// may be down or asleep).
 	Backlog int `json:"backlog"`
-	// Skipped is the articles in no event published before the window:
-	// never clustered, dropped with the retention.
+	// Skipped is the articles in no event that waited longer than the
+	// window: never clustered, dropped with the retention.
 	Skipped int `json:"skipped,omitempty"`
 	// DrainRate is how many articles were clustered a minute, over the last
 	// ten minutes.
@@ -321,8 +321,6 @@ func (e *Engine) ingestArticles(ctx context.Context, arts []model.Article, quiet
 	if _, queued := e.o.Store.(Queuer); failing && queued { // the drain probes the clusterer
 		todo = nil
 	}
-	since := time.Now().Add(-e.o.Window)
-	todo = slices.DeleteFunc(slices.Clone(todo), func(a model.Article) bool { return !a.Published.IsZero() && a.Published.Before(since) })
 	waiting := len(fresh) - len(todo)
 	for len(todo) > 0 {
 		n := min(len(todo), e.o.Backlog)

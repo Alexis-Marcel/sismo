@@ -46,7 +46,8 @@ services:
     environment:
       SISMO_TRANSPORT: http
       SISMO_DB: /data/sismo.db
-      SISMO_EMBED_URL: ${SISMO_EMBED_URL:-http://ollama:11434}
+      # Set but empty (SISMO_EMBED_URL= in .env): no model, stories not grouped.
+      SISMO_EMBED_URL: ${SISMO_EMBED_URL-http://ollama:11434}
       SISMO_EMBED_MODEL: ${SISMO_EMBED_MODEL:-sismo-embed}
       # Passed on only when set (in .env or the shell): README, Configuration.
       SISMO_EMBED_KEY:

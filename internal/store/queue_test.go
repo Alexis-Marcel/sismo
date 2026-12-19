@@ -8,16 +8,17 @@ import (
 )
 
 // The queue serves curated sources before GDELT, then the oldest first, and
-// leaves out what was published before the window.
+// leaves out what was fetched before the window.
 func TestQueueOrder(t *testing.T) {
 	s, _ := open(t)
 	now := time.Now()
 	gdelt := func(a model.Article) model.Article { a.Origin = "gdelt"; return a }
+	waited := func(a model.Article) model.Article { a.Published = now; return a } // fetched long ago
 	added, err := s.AddArticles(ctx, []model.Article{
 		gdelt(art(1, "g.example.org", "gdelt old", now.Add(-2*time.Hour))),
 		art(2, "r.example.org", "rss new", now),
 		art(3, "r.example.org", "rss older", now.Add(-time.Hour)),
-		art(4, "r.example.org", "rss too old", now.Add(-72*time.Hour)),
+		waited(art(4, "r.example.org", "rss waited too long", now.Add(-72*time.Hour))),
 	})
 	if err != nil || len(added) != 4 {
 		t.Fatal(err)

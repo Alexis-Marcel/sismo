@@ -284,3 +284,28 @@ func TestGDELTSample(t *testing.T) {
 		}
 	}
 }
+
+// A fetch keeps at most its budget, over both streams.
+func TestGDELTBudget(t *testing.T) {
+	s := &gdeltServer{
+		latest: "20261218104500",
+		avail: map[string][]byte{
+			"20261218104500.gkg.csv.zip":             zipFixture(t, "gkg-en.csv"),
+			"20261218104500.translation.gkg.csv.zip": zipFixture(t, "gkg-translation.csv"),
+		},
+		hits: map[string]int{},
+	}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	arts, err := NewGDELT(WithBaseURL(srv.URL), WithVersion("test"), WithGDELTBudget(20), clock()).Fetch(context.Background())
+	if err != nil || len(arts) != 20 {
+		t.Fatalf("%d articles, %v", len(arts), err)
+	}
+	countries := map[string]bool{}
+	for _, a := range arts {
+		countries[a.Country] = true
+	}
+	if len(countries) < 5 {
+		t.Fatalf("only %d outlet countries kept", len(countries))
+	}
+}

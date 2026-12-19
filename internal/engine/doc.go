@@ -13,7 +13,7 @@
 // drains the queue at start and every minute (Options.BacklogEvery), in
 // batches of Backlog, at most DrainBudget per drain before the fetches get a
 // turn (then it goes on at once), curated sources (rss, wiki, hn, arxiv)
-// before GDELT, oldest first. An article published before the window
+// before GDELT, oldest first. An article that waited longer than the window
 // (Options.Window, 48 hours) is skipped for good, so the queue is bounded by
 // two days of news. What the queue brings is quiet: an event rising in it is
 // reported only if it still rises with fresh news. Status reports the queue,

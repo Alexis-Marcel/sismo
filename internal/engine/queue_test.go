@@ -43,6 +43,7 @@ type burst struct {
 	name, origin string
 	n            int
 	published    time.Time
+	fetched      time.Time
 	calls        atomic.Int32
 }
 
@@ -53,7 +54,7 @@ func (b *burst) Fetch(context.Context) ([]model.Article, error) {
 	arts := make([]model.Article, b.n)
 	for i := range arts {
 		arts[i] = model.Article{URL: fmt.Sprintf("https://%s.example.org/%d/%d", b.name, k, i), Title: fmt.Sprintf("%s %d %d", b.name, k, i),
-			Source: b.name + ".example.org", Origin: b.origin, Published: b.published}
+			Source: b.name + ".example.org", Origin: b.origin, Published: b.published, Fetched: b.fetched}
 	}
 	return arts, nil
 }
@@ -121,14 +122,19 @@ func TestQueueWaitsAndDrains(t *testing.T) {
 	}
 }
 
-// An article published before the window is stored and searchable but never
-// clustered: it is skipped for good, so the queue cannot grow without end.
+// An article that waited in the queue longer than the window is stored and
+// searchable but never clustered: it is skipped for good, so the queue cannot
+// grow without end.
 func TestOldArticlesSkipped(t *testing.T) {
 	st := openStore(t)
 	cl := &batchClusterer{assignClusterer: assignClusterer{st: st}}
-	old := &burst{name: "o", origin: "rss", n: 3, published: time.Now().Add(-72 * time.Hour)}
+	cl.asleep.Store(true)
+	old := &burst{name: "o", origin: "rss", n: 3, published: time.Now().Add(-72 * time.Hour), fetched: time.Now().Add(-49 * time.Hour)}
 	e := New(Options{Sources: []model.Source{old}, Store: st, Clusterer: cl, Logf: t.Logf})
 	e.Once(context.Background())
+	cl.asleep.Store(false)
+	for e.drain(context.Background(), st) {
+	}
 	if len(cl.batches) != 0 {
 		t.Fatalf("old articles clustered: %v", cl.batches)
 	}

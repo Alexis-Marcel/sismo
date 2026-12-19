@@ -42,9 +42,6 @@ var (
 		return []model.Source{source.NewGDELT(v, budget), source.NewRSS(feeds, v), source.NewHN(v), source.NewArxiv(v)}, nil
 	}
 	newEmbedder = func(cfg Config) model.Embedder {
-		if cfg.EmbedURL == "" {
-			return embed.NewHash(512)
-		}
 		var opts []embed.Option
 		if cfg.EmbedParallel > 0 {
 			opts = append(opts, embed.WithParallel(cfg.EmbedParallel))
@@ -53,8 +50,9 @@ var (
 			opts = append(opts, embed.WithPrefix(cfg.EmbedPrefix))
 		}
 		if cfg.wakes() {
-			// A machine just woken is found within two minutes, not ten.
-			opts = append(opts, embed.WithBreaker(30*time.Second, 2*time.Minute))
+			// A machine just woken is found within half a minute, not ten:
+			// a PC woken without anyone at it may sleep again after two.
+			opts = append(opts, embed.WithBreaker(15*time.Second, 30*time.Second))
 		}
 		return embed.NewHTTP(cfg.EmbedURL, cfg.EmbedModel, cfg.EmbedKey, &http.Client{Timeout: 5 * time.Minute}, opts...)
 	}
