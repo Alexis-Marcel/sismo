@@ -143,12 +143,12 @@ default bridge network, a packet to `255.255.255.255` stays on the bridge and ne
 LAN. A directed broadcast (`SISMO_WAKE_BROADCAST=192.0.2.255:9`, your LAN's broadcast address)
 leaves the bridge through the host's NAT, but a Linux host drops forwarded directed broadcasts
 unless `net.ipv4.conf.all.bc_forwarding=1` and the LAN interface's `bc_forwarding=1` (kernel 5.0
-or later), so do not count on it. (This follows from how Linux and Docker route broadcasts; it
-was not tested on a real LAN: the packet's bytes and its sending are tested against a local UDP
-listener only.) What works:
+or later), so do not count on it. (This follows from how Linux and Docker route broadcasts.) What works:
 
 - `network_mode: host` for the sismo service (then drop its `ports:`; sismo listens on the
-  host's port 8080), with the default broadcast; or
+  host's port 8080, or another with `SISMO_ADDR=:8890` and the healthcheck's URL changed to
+  match), with the default broadcast. Tested: from a NAS in host mode, the packet woke a
+  powered-off PC and its Ollama answered within a minute; or
 - the HTTP hook instead: `SISMO_WAKE_URL` posts (JSON `{"reason":"sismo"}`, with
   `Authorization: Bearer` from `SISMO_WAKE_TOKEN_FILE` when set) to anything that can wake the PC
   from the LAN: a Home Assistant webhook automation calling `wake_on_lan.send_magic_packet`, a
