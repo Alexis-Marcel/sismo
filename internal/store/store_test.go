@@ -498,3 +498,22 @@ func TestCompactAfterPrune(t *testing.T) {
 		t.Fatalf("second Compact = %v, %v; want no rewrite", again, err)
 	}
 }
+
+// Old lone events stay out of a reload; covered ones stay in.
+func TestActiveEventsSkipsOldLoneOnes(t *testing.T) {
+	s, _ := open(t)
+	now := time.Now()
+	for _, e := range []model.Event{
+		{Title: "lone old", LastSeen: now.Add(-10 * time.Hour), Sources: 1},
+		{Title: "covered old", LastSeen: now.Add(-10 * time.Hour), Sources: 3},
+		{Title: "lone new", LastSeen: now, Sources: 1},
+	} {
+		if err := s.SaveEvent(ctx, &e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act, err := s.ActiveEvents(ctx, now.Add(-48*time.Hour))
+	if err != nil || len(act) != 2 || act[0].Title != "covered old" || act[1].Title != "lone new" {
+		t.Fatalf("got %v %+v", err, act)
+	}
+}

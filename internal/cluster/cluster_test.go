@@ -396,3 +396,25 @@ func TestTwoMembersVouch(t *testing.T) {
 		t.Fatal("e agrees with a and b and should join")
 	}
 }
+
+// Memory stays bounded: lone events leave early, and past MaxActive the
+// least covered go.
+func TestExpireBoundsMemory(t *testing.T) {
+	now := time.Now()
+	c := &Clusterer{events: map[int64]*state{}, opts: Options{Window: 48 * time.Hour, LoneWindow: 6 * time.Hour, MaxActive: 2}}
+	add := func(id int64, age time.Duration, sources int) {
+		s := &state{ev: model.Event{ID: id, LastSeen: now.Add(-age)}, sources: map[string]bool{}}
+		for i := range sources {
+			s.sources[string(rune('a'+i))] = true
+		}
+		c.events[id] = s
+	}
+	add(1, 7*time.Hour, 1) // lone, too old
+	add(2, 7*time.Hour, 3)
+	add(3, time.Hour, 1)
+	add(4, time.Hour, 2)
+	c.expire(now)
+	if len(c.events) != 2 || c.events[2] == nil || c.events[4] == nil {
+		t.Fatalf("kept %v", c.events)
+	}
+}

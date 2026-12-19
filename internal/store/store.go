@@ -119,14 +119,14 @@ ANALYZE;
 func Open(path string) (*Store, error) {
 	q := url.Values{}
 	for _, p := range []string{"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)",
-		"cache_size(-32000)", "mmap_size(268435456)", "temp_store(MEMORY)"} {
+		"cache_size(-16000)", "mmap_size(67108864)"} { // temp on disk: a VACUUM or an index build must not copy the database into RAM
 		q.Add("_pragma", p)
 	}
 	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(8)
+	db.SetMaxOpenConns(4) // each connection has its own page cache
 	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
 		db.Close()
@@ -286,9 +286,21 @@ func (s *Store) Assign(ctx context.Context, articleID, eventID int64) error {
 
 const eventCols = `id, title, topic, first_seen, last_seen, articles, sources, countries, langs, places, score, velocity, rising`
 
-// ActiveEvents returns the events seen since then, centroids included.
+// MaxActive bounds the events ActiveEvents returns (and so the memory of a
+// reload): the most covered first.
+const MaxActive = 50000
+
+// ActiveEvents returns the events seen since then, centroids included: the
+// lone ones (one outlet) only if seen within the last 6 hours, and at most
+// MaxActive, the most covered first. A weak embedder makes nearly every
+// GDELT article its own event; loading them all would take gigabytes.
 func (s *Store) ActiveEvents(ctx context.Context, since time.Time) ([]model.Event, error) {
-	return s.queryEvents(ctx, true, `SELECT `+eventCols+`, centroid FROM events WHERE last_seen >= ? ORDER BY id`, ms(since))
+	// "the last 6 hours" counts back from the newest event, not the clock,
+	// so a replayed or stopped feed keeps its recent lone events.
+	return s.queryEvents(ctx, true, `SELECT `+eventCols+`, centroid FROM events
+		WHERE last_seen >= ?
+		AND (sources > 1 OR last_seen >= (SELECT MAX(last_seen) FROM events) - ?)
+		ORDER BY sources DESC, last_seen DESC LIMIT ?`, ms(since), (6 * time.Hour).Milliseconds(), MaxActive)
 }
 
 // Events returns the events the query selects, the highest score first.

@@ -48,6 +48,8 @@ func ThresholdFor(embedderName string) float64 {
 type Options struct {
 	Threshold      float64          // cosine to join an event (ThresholdFor the embedder)
 	Window         time.Duration    // an event not seen for this long leaves memory (48h)
+	LoneWindow     time.Duration    // a one-article event not joined for this long leaves memory (6h)
+	MaxActive      int              // events kept in memory at most; the least covered leave first (50000)
 	HalfLife       time.Duration    // score halves when an event is not seen for this long (12h)
 	MergeThreshold float64          // centroid cosine from which two events are merged (DefaultMergeThreshold)
 	SeedSlack      float64          // an article may be this much less similar to the seed than Threshold (0.05)
@@ -74,6 +76,12 @@ func (o *Options) defaults(emb model.Embedder) {
 	}
 	if o.SameLangBar <= 0 {
 		o.SameLangBar = sameLangBar
+	}
+	if o.LoneWindow <= 0 {
+		o.LoneWindow = 6 * time.Hour
+	}
+	if o.MaxActive <= 0 {
+		o.MaxActive = 50000
 	}
 	if o.Window <= 0 {
 		o.Window = 48 * time.Hour
@@ -417,10 +425,15 @@ func (c *Clusterer) Refresh(ctx context.Context) ([]model.Event, error) {
 	return out, nil
 }
 
-// expire drops the events not seen within the window, and old arrivals.
+// expire drops the events not seen within the window, the lone ones (one
+// article) not joined within LoneWindow, and old arrivals; then, past
+// MaxActive, the least covered and oldest events. Memory stays bounded
+// whatever the volume: with a weak embedder nearly every article is its own
+// event, and a day of GDELT would otherwise keep hundreds of thousands.
 func (c *Clusterer) expire(now time.Time) {
 	for id, s := range c.events {
-		if now.Sub(s.ev.LastSeen) >= c.opts.Window {
+		age := now.Sub(s.ev.LastSeen)
+		if age >= c.opts.Window || (len(s.sources) <= 1 && age >= c.opts.LoneWindow) {
 			delete(c.events, id)
 			continue
 		}
@@ -432,6 +445,22 @@ func (c *Clusterer) expire(now time.Time) {
 			}
 		}
 		s.arrivals = s.arrivals[:k]
+	}
+	if over := len(c.events) - c.opts.MaxActive; over > 0 {
+		ids := make([]int64, 0, len(c.events))
+		for id := range c.events {
+			ids = append(ids, id)
+		}
+		slices.SortFunc(ids, func(a, b int64) int {
+			x, y := c.events[a], c.events[b]
+			if d := len(x.sources) - len(y.sources); d != 0 {
+				return d
+			}
+			return x.ev.LastSeen.Compare(y.ev.LastSeen)
+		})
+		for _, id := range ids[:over] {
+			delete(c.events, id)
+		}
 	}
 }
 

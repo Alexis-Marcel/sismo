@@ -53,6 +53,10 @@ services:
       SISMO_RETENTION:
       MCP_TOKEN_FILE: /run/secrets/mcp_token
       TZ: ${TZ:-UTC}
+      # Memory: the Go heap aims below this, under the hard limit further down.
+      GOMEMLIMIT: ${SISMO_GOMEMLIMIT:-1200MiB}
+      # SQLite's temporary files (VACUUM, index builds) go to the disk, not RAM.
+      SQLITE_TMPDIR: /data
     secrets:
       - mcp_token
     volumes:
@@ -60,9 +64,11 @@ services:
     ports:
       # Behind the bearer token. Bind to 127.0.0.1 when only this machine's clients call it.
       - "${SISMO_PORT:-8080}:8080"
+    # A hard ceiling: whatever happens, sismo cannot take the host's memory.
+    mem_limit: ${SISMO_MEM_LIMIT:-1536m}
+    memswap_limit: ${SISMO_MEM_LIMIT:-1536m}
     read_only: true
-    # SQLite may spill temporary files.
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=64m"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
